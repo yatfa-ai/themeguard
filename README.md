@@ -205,6 +205,16 @@ stylesheet with no palette variant in any class audits exactly as before, config
 least three — so a component overriding a token or two (`.card-compact { --radius: 2px; }`) is
 ordinary and never refuses.
 
+One boundary is refused rather than merely documented: a palette restated on `body` BENEATH a
+recognised theme — `.dark body { … }`, `html.dark body { … }`, `[data-theme=dark] > body { … }`, a
+configured `.theme-dark body`. `body`'s only ancestor is `html`, so the block is unambiguously the
+theme's palette written one level down, yet a descendant is read as a component and its declarations
+reach no theme table. Once it restates at least half of the base palette (and at least three of its
+names) — the same bar the unnamed-class and unnamed-attribute refusals use — themeguard exits 2 naming
+the selector instead of reporting success on a half-read sheet; the fix is to write the palette on the
+theme itself (`.dark { … }`, `html.dark { … }`, `[data-theme=dark] { … }`). Smaller overrides, other
+subjects (`.dark .card`, `.dark main`, `.dark #app`) and unrecognised ancestors keep today's reading.
+
 The attribute form is recognised under two built-in attribute names, `data-theme` and Bootstrap 5.3's
 `data-bs-theme` (`[data-bs-theme=dark]`, quoted or not): the theme is the attribute value, so `light` /
 `dark` land in the same tables whichever spelling is used, and a compound subject such as

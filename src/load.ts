@@ -131,6 +131,7 @@ import { CONFIG_FILENAME, ConfigError } from "./config.js";
 import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
 import { DirectiveError, scanIgnoreDirectives, type IgnoreDirective } from "./directives.js";
 import {
+  descendantPaletteThemes,
   parseStylesheet,
   type Scope,
   type Stylesheet,
@@ -232,6 +233,19 @@ function unrecognisedAttributeThemeError(
   return new ConfigError(
     path,
     `theme block themeguard cannot recognise: ${listed} (none of [data-theme=…], [data-bs-theme=…], .dark/.light on bare/html/body/:root, prefers-color-scheme) — name the attribute themes in themeguard.config.json: {"themeAttributes": [${quoted}]}. The value is the attribute NAME the theme is written under, not a selector; today a :root-prefixed block folds its declarations last-wins into the root scope, and any other spelling keeps them out of every theme table.${classPart}`,
+  );
+}
+
+/**
+ * The refusal for a palette written on `body` BENEATH a recognised theme
+ * (`.dark body`, `[data-theme=dark] > body`): themeguard reads a descendant as
+ * a component, so the palette would reach no theme table while the audit
+ * reported success. The fix is to write it on the theme itself.
+ */
+function descendantPaletteError(selectors: readonly string[], path: string): ConfigError {
+  return new ConfigError(
+    path,
+    `a palette written on body beneath a theme: ${selectors.join(", ")} — themeguard reads a descendant of a theme as a component, so this palette was not audited — write it on the theme itself (\`.dark { … }\`, \`html.dark { … }\`, \`[data-theme=dark] { … }\`).`,
   );
 }
 
@@ -463,6 +477,15 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
   }
   if (unrecognised.length > 0) {
     throw unrecognisedThemeError(unrecognised, configured, configPath);
+  }
+  // A full palette restated on `body` beneath a RECOGNISED theme — read as a
+  // component, so unaudited; refused at the same bar rather than passed.
+  const descendants = descendantPaletteThemes(sheet.scopes, {
+    themes: configured,
+    themeAttributes: configuredAttributes,
+  });
+  if (descendants.length > 0) {
+    throw descendantPaletteError(descendants, configPath);
   }
   return sheet;
 }
