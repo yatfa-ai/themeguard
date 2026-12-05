@@ -830,6 +830,78 @@ function unrecognisedPaletteThemes(
 }
 
 /**
+ * EVERY selector, in scope order and deduplicated, that writes a restated
+ * palette on `body` BENEATH a recognised theme — `.dark body`, `html.dark body`,
+ * `[data-theme=dark] > body`, `.theme-dark body` (a configured class) — at the
+ * palette-variant bar the unnamed-class and unnamed-attribute refusals use;
+ * `[]` when none qualifies.
+ *
+ * Such a palette is half-read: a descendant's subject is `body`, so its
+ * declarations are an `other` scope and never reach the theme's table, while
+ * the audit still reports success. The ancestor of `body` can only be `html`,
+ * so the first compound necessarily selects the document element and the block
+ * unambiguously is "the theme's palette written on body" — which is why this
+ * is refused where `.dark #app` / `.dark main` / `.dark .card` (components,
+ * which may sit anywhere) are not. Refusing is deliberately NOT reading it: the
+ * `html.dark > body { … }` descendant reading stays pinned; this only stops
+ * the audit calling an unread palette a pass.
+ *
+ * A scope qualifies when one selector of its prelude is exactly two compounds
+ * joined by a descendant (space) or child (`>`) combinator, the second is the
+ * bare element `body` (pseudo-classes ignored, exactly as
+ * {@link classThemeSubject} ignores them), the first classifies as a
+ * RECOGNISED theme under the same recognition the parser applied (the built-in
+ * names plus `options`), and the scope restates at least half of the base
+ * palette's names AND at least {@link PALETTE_VARIANT_MIN_OVERLAP} of them.
+ * Descendant scopes are never counted INTO the base palette
+ * ({@link basePaletteNames} reads `root`-kind scopes only).
+ */
+export function descendantPaletteThemes(
+  scopes: readonly Scope[],
+  options?: ParseOptions,
+): string[] {
+  const recognition: Recognition = {
+    classes: options?.themes ?? [],
+    attributeTheme: attributeThemePattern(options?.themeAttributes ?? []),
+  };
+  const found: string[] = [];
+  const rootNames = basePaletteNames(scopes);
+  for (const scope of scopes) {
+    if (scope.kind !== "other") continue;
+    for (const selector of splitSelectorList(scope.matchedSelector)) {
+      if (!bodyUnderTheme(selector, recognition)) continue;
+      const overlap = new Set(scope.declarations.map((d) => d.name).filter((n) => rootNames.has(n)));
+      if (overlap.size === 0 || overlap.size * 2 < rootNames.size) continue;
+      if (overlap.size < PALETTE_VARIANT_MIN_OVERLAP) continue;
+      const normalised = selector.replace(/\s+/g, " ").trim();
+      if (!found.includes(normalised)) found.push(normalised);
+    }
+  }
+  return found;
+}
+
+/**
+ * Whether ONE selector is `<recognised theme> body` or `<recognised theme> >
+ * body`: exactly two compounds, no sibling combinator, a bare `body` subject
+ * and a theme ancestor that is not itself `body`.
+ */
+function bodyUnderTheme(selector: string, recognition: Recognition): boolean {
+  const raw = selector.trim();
+  // `+` / `~` are sibling combinators: `body` has no theme-carrying sibling.
+  if (splitTopLevel(raw, (ch) => ch === "+" || ch === "~").length !== 1) return false;
+  const compounds = splitCombinators(raw);
+  if (compounds.length !== 2) return false;
+  const [ancestor, subject] = compounds as [string, string];
+  const { rest: grouped } = extractMatchesAny(stripNegations(subject));
+  const bare = blankStrings(stripFunctionalArgs(grouped)).replace(/::?[\w-]+/g, "");
+  if (!/^body$/i.test(bare)) return false;
+  // `body` is never an ancestor of `body`; every other recognised theme
+  // carrier on the way down is the document element.
+  if (/^body(?![\w-])/i.test(ancestor.trim())) return false;
+  return classifyOne(ancestor, recognition, true, null, null).some((f) => f.kind === "theme");
+}
+
+/**
  * The names the BASE palette declares: the `root`-kind scopes that are not
  * themselves a class- or attribute-spelled candidate, so `:root.theme-dark`
  * and `:root[data-md-color-scheme=slate]` are never measured against

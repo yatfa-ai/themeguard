@@ -134,6 +134,7 @@ export {
 } from "./color.js";
 
 export {
+  descendantPaletteThemes,
   parseStylesheet,
   registeredInitialValues,
   unrecognisedAttributeTheme,
