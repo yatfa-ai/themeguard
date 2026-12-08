@@ -189,6 +189,20 @@ export class ConfigError extends Error {
   }
 }
 
+/**
+ * A refusal the loader raises about a STYLESHEET (or the absence of a config),
+ * not about a config file's content: it rides {@link ConfigError}'s name,
+ * `path` and the CLI's exit-2 branch, but its message is the caller's own
+ * sentence — never the `invalid themeguard.config.json at …` frame, which
+ * claims a file is at fault.
+ */
+export class LoaderRefusalError extends ConfigError {
+  constructor(path: string, message: string) {
+    super(path, message);
+    this.message = message;
+  }
+}
+
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
