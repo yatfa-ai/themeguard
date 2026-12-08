@@ -44,11 +44,24 @@
  * imagined. The bar is the fixture's own: "sized in CIE L*, where a step of >= 4
  * is comfortably perceptible" (:151).
  *
+ * ── The second pair class: a closed TEXT-TIER ramp ─────────────────────────
+ * The README's own example for this rule is a text hierarchy — `--text-muted`
+ * and `--text-faint` must stay apart — and a text ramp has no state suffix, so
+ * state pairing alone never measured it. The author's names declare it just
+ * as plainly: under a head whose last segment is `text`, `fg`, `foreground`,
+ * `content` or `ink`, the tier words of `secondary → tertiary → quaternary`
+ * and `muted → subtle → faint` are ordered ramps (`TokenNames#tierPairs`).
+ * Each declared member pairs with the NEXT DECLARED member of its own chain;
+ * the chains never cross and the head list is closed (`--border-muted` is a
+ * variant of a border, not a step of a text hierarchy). Still read from the
+ * names, still never by sorting on lightness; same bar, same skip arms.
+ *
  * ── Its limit, stated rather than hidden ───────────────────────────────────
- * It sees only pairs the naming convention exposes. A ladder written
- * `--gray-100 … --gray-900` declares no state relationship, so this rule says
- * nothing about it — silence there is honest ("I have no pairing to measure"),
- * where a sorted-adjacency answer would be confident and unfounded. A
+ * It sees only pairs the naming convention exposes — an interaction state, or
+ * a closed text-tier word under a text head. A ladder written
+ * `--gray-100 … --gray-900` (or a tier word under a non-text head) declares no
+ * relationship this rule reads, so it says nothing about it — silence there is
+ * honest ("I have no pairing to measure"), where a sorted-adjacency answer would be confident and unfounded. A
  * convention-independent derivation is a genuine open question, not something
  * this rule pretends to have solved.
  *
@@ -76,7 +89,7 @@
 import { deltaLstar, lstar, type Color } from "../color.js";
 import type { ResolvedStylesheet } from "../resolve.js";
 import { positionClause, siteFromToken, type Finding, type FindingSite } from "./finding.js";
-import { TokenNames, type StatePair } from "./tokens.js";
+import { TokenNames, type StatePair, type TierPair } from "./tokens.js";
 
 /** Below this, a step between two fills is not reliably visible. */
 export const VISIBLE_STEP_LSTAR = 4;
@@ -121,6 +134,14 @@ export interface SkippedPair {
   readonly base: string;
   readonly state: string;
   readonly reason: SkipReason;
+  /**
+   * Which pair class the row belongs to. ABSENT for the interaction-state
+   * pairs (`X` / `X-hover`) — the original class, so every pre-existing row
+   * is byte-identical — and `"text-tier"` for a text-hierarchy pair
+   * (`--text-muted` / `--text-faint`), where `base` is the upper tier and
+   * `state` the lower one.
+   */
+  readonly pairing?: "text-tier";
   /**
    * For `reason: "absent"` ONLY — where the missing member(s) actually live:
    * the themes whose own blocks declare them, with each declaration's
@@ -184,6 +205,14 @@ function declaringScopes(
   return scopes;
 }
 
+/** One pair to measure: a state pair carries `suffix`, a text-tier pair `tier`. */
+interface WorkPair {
+  readonly base: string;
+  readonly state: string;
+  readonly suffix?: StatePair["suffix"];
+  readonly tier?: string;
+}
+
 export function scaleCollapseRule(
   resolved: ResolvedStylesheet,
   names: TokenNames = new TokenNames(resolved),
@@ -193,12 +222,20 @@ export function scaleCollapseRule(
 
   // The alias layer restates the palette under a second set of names; measuring
   // it would report every collapse twice.
-  const pairs = names
-    .statePairs()
-    .filter((p: StatePair) => !names.isAlias(p.base) && !names.isAlias(p.state));
+  const notAlias = (a: string, b: string): boolean => !names.isAlias(a) && !names.isAlias(b);
+  const statePairs = names.statePairs().filter((p: StatePair) => notAlias(p.base, p.state));
+  const tierPairs = names.tierPairs().filter((p: TierPair) => notAlias(p.upper, p.lower));
+
+  // One work list, state pairs first and tier pairs after, so a sheet with no
+  // tier pair walks exactly the sequence it always did.
+  const work: readonly WorkPair[] = [
+    ...statePairs.map((p): WorkPair => ({ base: p.base, state: p.state, suffix: p.suffix })),
+    ...tierPairs.map((p): WorkPair => ({ base: p.upper, state: p.lower, tier: p.tier })),
+  ];
 
   for (const theme of resolved.themes) {
-    for (const { base, state, suffix } of pairs) {
+    for (const { base, state, suffix, tier } of work) {
+      const pairing = tier === undefined ? {} : ({ pairing: "text-tier" } as const);
       const from = resolved.token(base, theme);
       const to = resolved.token(state, theme);
       // The three whys the one condition already evaluates, read in the order
@@ -217,8 +254,8 @@ export function scaleCollapseRule(
         ];
         skipped.push(
           declaredIn.length === 0
-            ? { theme, base, state, reason: "absent" }
-            : { theme, base, state, reason: "absent", declaredIn },
+            ? { theme, base, state, reason: "absent", ...pairing }
+            : { theme, base, state, reason: "absent", ...pairing, declaredIn },
         );
         continue;
       }
@@ -228,15 +265,15 @@ export function scaleCollapseRule(
         to.kind === "unresolved" ||
         to.kind === "cycle"
       ) {
-        skipped.push({ theme, base, state, reason: "unresolvable" });
+        skipped.push({ theme, base, state, reason: "unresolvable", ...pairing });
         continue;
       }
       if (from.kind !== "color" || to.kind !== "color") {
-        skipped.push({ theme, base, state, reason: "not-a-color" });
+        skipped.push({ theme, base, state, reason: "not-a-color", ...pairing });
         continue;
       }
       if (from.translucent || to.translucent) {
-        skipped.push({ theme, base, state, reason: "translucent" });
+        skipped.push({ theme, base, state, reason: "translucent", ...pairing });
         continue;
       }
       const delta = deltaLstar(from.color as Color, to.color as Color);
@@ -246,6 +283,30 @@ export function scaleCollapseRule(
       // cascade winners — in winter the pair is measured from winter's
       // declarations, not from the `:root` ones the same names also have.
       const sites: FindingSite[] = [siteFromToken(base, from), siteFromToken(state, to)];
+      if (tier !== undefined) {
+        findings.push({
+          rule: "scale-collapse",
+          theme,
+          tokens: [base, state],
+          message:
+            `${state} is ΔL* ${Math.abs(delta).toFixed(2)} from ${base} in theme "${theme}" — ` +
+            `under the ${VISIBLE_STEP_LSTAR} needed for a visible step, so the hierarchy step ` +
+            `from ${base} to the ${tier} text tier is not visible. ` +
+            positionClause([sites[1] as FindingSite, sites[0] as FindingSite]),
+          sites,
+          evidence: {
+            pairing: "text-tier",
+            tier,
+            deltaLstar: Number(delta.toFixed(2)),
+            threshold: VISIBLE_STEP_LSTAR,
+            upperLstar: Number(lstar(from.color as Color).toFixed(2)),
+            lowerLstar: Number(lstar(to.color as Color).toFixed(2)),
+            upperValue: from.resolvedValue as string,
+            lowerValue: to.resolvedValue as string,
+          },
+        });
+        continue;
+      }
       findings.push({
         rule: "scale-collapse",
         theme,
@@ -261,7 +322,7 @@ export function scaleCollapseRule(
           positionClause([sites[1] as FindingSite, sites[0] as FindingSite]),
         sites,
         evidence: {
-          state: suffix,
+          state: suffix as string,
           deltaLstar: Number(delta.toFixed(2)),
           threshold: VISIBLE_STEP_LSTAR,
           baseLstar: Number(lstar(from.color as Color).toFixed(2)),
