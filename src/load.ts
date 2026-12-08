@@ -127,7 +127,7 @@
 
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { CONFIG_FILENAME, ConfigError } from "./config.js";
+import { CONFIG_FILENAME, ConfigError, LoaderRefusalError } from "./config.js";
 import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
 import { DirectiveError, scanIgnoreDirectives, type IgnoreDirective } from "./directives.js";
 import {
@@ -190,18 +190,40 @@ export class StyleBlockError extends Error {
  * the config file's own error shape — the CLI's exit-2 fast-fail — and its
  * path is the governing config when one exists, the candidate beside the
  * stylesheet when none does, which is where creating one fixes the audit.
+ * With a governing config the message keeps the `invalid … at <path>` frame;
+ * with none it says no config governs the sheet and names the file to create.
  */
+function themeRefusal(
+  path: string,
+  sheet: string,
+  configExists: boolean,
+  detail: string,
+): ConfigError {
+  // A config that exists and merely does not name the theme keeps the config
+  // frame; with none, the config is not what is invalid — say so and name the
+  // file to create.
+  if (configExists) return new ConfigError(path, detail);
+  return new LoaderRefusalError(
+    path,
+    `no ${CONFIG_FILENAME} governs ${sheet} — ${detail.replace(/\.$/, "")}; create ${path}`,
+  );
+}
+
 function unrecognisedThemeError(
   names: readonly string[],
   configured: readonly string[],
   path: string,
+  sheet: string,
+  configExists: boolean,
 ): ConfigError {
   const listed = names.map((n) => `.${n}`).join(", ");
   // The suggested value keeps what the config already names: a partial list
   // is extended, never replaced.
   const quoted = [...new Set([...configured, ...names])].map((n) => `"${n}"`).join(", ");
-  return new ConfigError(
+  return themeRefusal(
     path,
+    sheet,
+    configExists,
     `theme block themeguard cannot recognise: ${listed} (none of .dark/.light on bare/html/body/:root, [data-theme=…], [data-bs-theme=…], prefers-color-scheme) — name the class themes in themeguard.config.json: {"themes": [${quoted}]}. The value is the theme NAME the class stands for, not a selector; today a :root-prefixed block folds its declarations last-wins into the root scope, and any other spelling keeps them out of every theme table.`,
   );
 }
@@ -219,6 +241,8 @@ function unrecognisedAttributeThemeError(
   classNames: readonly string[],
   configuredClasses: readonly string[],
   path: string,
+  sheet: string,
+  configExists: boolean,
 ): ConfigError {
   const listed = names.map((n) => `[${n}=…]`).join(", ");
   const quoted = [...new Set([...configuredAttributes, ...names])].map((n) => `"${n}"`).join(", ");
@@ -230,8 +254,10 @@ function unrecognisedAttributeThemeError(
         ]
           .map((n) => `"${n}"`)
           .join(", ")}].`;
-  return new ConfigError(
+  return themeRefusal(
     path,
+    sheet,
+    configExists,
     `theme block themeguard cannot recognise: ${listed} (none of [data-theme=…], [data-bs-theme=…], .dark/.light on bare/html/body/:root, prefers-color-scheme) — name the attribute themes in themeguard.config.json: {"themeAttributes": [${quoted}]}. The value is the attribute NAME the theme is written under, not a selector; today a :root-prefixed block folds its declarations last-wins into the root scope, and any other spelling keeps them out of every theme table.${classPart}`,
   );
 }
@@ -243,7 +269,9 @@ function unrecognisedAttributeThemeError(
  * reported success. The fix is to write it on the theme itself.
  */
 function descendantPaletteError(selectors: readonly string[], path: string): ConfigError {
-  return new ConfigError(
+  // The fix is a stylesheet edit, so no config frame: the refusal reads as
+  // what it is. `path` stays on the error for callers that read it.
+  return new LoaderRefusalError(
     path,
     `a palette written on body beneath a theme: ${selectors.join(", ")} — themeguard reads a descendant of a theme as a component, so this palette was not audited — write it on the theme itself (\`.dark { … }\`, \`html.dark { … }\`, \`[data-theme=dark] { … }\`).`,
   );
@@ -473,10 +501,18 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
       unrecognised,
       configured,
       configPath,
+      entryAbsolute,
+      options?.configPath !== undefined,
     );
   }
   if (unrecognised.length > 0) {
-    throw unrecognisedThemeError(unrecognised, configured, configPath);
+    throw unrecognisedThemeError(
+      unrecognised,
+      configured,
+      configPath,
+      entryAbsolute,
+      options?.configPath !== undefined,
+    );
   }
   // A full palette restated on `body` beneath a RECOGNISED theme — read as a
   // component, so unaudited; refused at the same bar rather than passed.
