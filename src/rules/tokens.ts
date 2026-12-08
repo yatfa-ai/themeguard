@@ -45,6 +45,34 @@ export interface StatePair {
 }
 
 /**
+ * The last name segment of a family head under which a TEXT HIERARCHY is
+ * written: `--text-muted`, `--app-fg-subtle`, `--ink-faint`. A CLOSED list — a
+ * tier word under any other head (`--border-muted`, `--primary-faint`) names a
+ * variant of that role, not a step in a text ramp, and is not paired.
+ */
+export const TEXT_TIER_HEADS = ["text", "fg", "foreground", "content", "ink"] as const;
+
+/**
+ * The ordered tier chains, most prominent first. Two chains, and they never
+ * cross: `muted` is not a step of the `secondary → tertiary → quaternary`
+ * ramp, so a sheet declaring both has two independent hierarchies, and a pair
+ * across them is not a comparison the author asserted.
+ */
+export const TIER_CHAINS: readonly (readonly string[])[] = [
+  ["secondary", "tertiary", "quaternary"],
+  ["muted", "subtle", "faint"],
+];
+
+export interface TierPair {
+  /** The more prominent tier of the pair — the earlier chain member. */
+  readonly upper: string;
+  /** The next DECLARED member of the same chain after {@link upper}. */
+  readonly lower: string;
+  /** The tier word `lower` is written with (`faint`, `quaternary`, …). */
+  readonly tier: string;
+}
+
+/**
  * Suffixes that name the FOREGROUND ROLE of the surface token they are attached
  * to: `--primary` / `--primary-foreground`, `--card` / `--card-fg`. This is the
  * shadcn / Radix / Material convention, and it is a pairing the author wrote
@@ -217,5 +245,44 @@ export class TokenNames {
       }
     }
     return pairs;
+  }
+
+  /**
+   * Every adjacent pair of a TEXT-TIER ramp: names `<…head>-<tierA>` and
+   * `<…head>-<tierB>` under one head whose last segment is in
+   * {@link TEXT_TIER_HEADS}, where both are declared and `tierB` is the NEXT
+   * DECLARED member of the same chain in {@link TIER_CHAINS} after `tierA`
+   * (`--text-secondary` pairs with `--text-quaternary` when
+   * `--text-tertiary` is not declared). Sorted by upper then lower.
+   *
+   * Like {@link statePairs} the pairing is read from the author's names, never
+   * from sorting by lightness — which would manufacture pairs the author
+   * never asserted (see `scale-collapse.ts`).
+   */
+  tierPairs(): TierPair[] {
+    const pairs: TierPair[] = [];
+    const heads = new Set<string>();
+    for (const name of this.declared) {
+      const cut = name.lastIndexOf("-");
+      if (cut <= 1) continue; // only the leading `--`: no head segment before the tier word
+      heads.add(name.slice(0, cut));
+    }
+    for (const head of [...heads].sort()) {
+      const lastSegment = head.slice(head.lastIndexOf("-") + 1);
+      if (!(TEXT_TIER_HEADS as readonly string[]).includes(lastSegment)) continue;
+      for (const chain of TIER_CHAINS) {
+        const present = chain.filter((tier) => this.declared.has(`${head}-${tier}`));
+        for (let i = 0; i + 1 < present.length; i += 1) {
+          pairs.push({
+            upper: `${head}-${present[i] as string}`,
+            lower: `${head}-${present[i + 1] as string}`,
+            tier: present[i + 1] as string,
+          });
+        }
+      }
+    }
+    return pairs.sort((a, b) =>
+      a.upper < b.upper ? -1 : a.upper > b.upper ? 1 : a.lower < b.lower ? -1 : a.lower > b.lower ? 1 : 0,
+    );
   }
 }

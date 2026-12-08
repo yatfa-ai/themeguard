@@ -21,7 +21,7 @@
  * |---|---|---|
  * | `collision` | two roles hold byte-identical colours in a theme | `rules/collision.ts` |
  * | `dead-token` | declared, and no `var()` references it | `rules/dead-token.ts` |
- * | `scale-collapse` | a state is under ΔL* 4 from its resting value | `rules/scale-collapse.ts` |
+ * | `scale-collapse` | a state, or the next text tier, is under ΔL* 4 from its resting value | `rules/scale-collapse.ts` |
  * | `family-consistency` | a theme inherits a token whose family its own declarations tune | `rules/coverage.ts` |
  * | `unresolved-reference` | a `var()` names a property no scope declares | `rules/unresolved-reference.ts` |
  * | `cycle-reference` | a `var()` chain returns to a name already on it | `rules/cycle-reference.ts` |
