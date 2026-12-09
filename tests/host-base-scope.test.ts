@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { audit } from "../src/audit.js";
 import { parseStylesheet, type Scope } from "../src/parse.js";
 import { resolveCss } from "../src/resolve.js";
+import { summariseFindings } from "./audit-summary.js";
 
 /**
  * The shadow-DOM host is the base scope. Lit / Shoelace / Stencil / Material-Web
@@ -74,16 +74,8 @@ const DARK = "\n  --bg: #101010;\n  --surface: #101010;\n";
 const sheet = (base: string, dark: string) =>
   `${base} {${BASE}}\n${dark} {${DARK}}\n.a { color: var(--bg); background: var(--surface); }\n`;
 
-const summarise = (css: string) => {
-  const r = audit(resolveCss(css));
-  return {
-    themes: r.coverage.map((c) => c.theme),
-    findings: r.findings.map((f) => `${f.rule}: ${f.message}`).sort(),
-  };
-};
-
 describe(":host / :host(.dark) report exactly like their :root / :root.dark twin", () => {
-  const twin = summarise(sheet(":root", ":root.dark"));
+  const twin = summariseFindings(sheet(":root", ":root.dark"));
 
   it("the :root twin reports the dark collision", () => {
     expect(twin.themes).toEqual(["root", "dark"]);
@@ -91,17 +83,17 @@ describe(":host / :host(.dark) report exactly like their :root / :root.dark twin
   });
 
   it(":host / :host(.dark) is byte-identical to the twin", () => {
-    expect(summarise(sheet(":host", ":host(.dark)"))).toEqual(twin);
+    expect(summariseFindings(sheet(":host", ":host(.dark)"))).toEqual(twin);
   });
 
   it(":host / :host([data-theme=dark]) is byte-identical to the attribute twin", () => {
-    expect(summarise(sheet(":host", ":host([data-theme=dark])"))).toEqual(
-      summarise(sheet(":root", ':root[data-theme="dark"]')),
+    expect(summariseFindings(sheet(":host", ":host([data-theme=dark])"))).toEqual(
+      summariseFindings(sheet(":root", ':root[data-theme="dark"]')),
     );
   });
 
   it(":root, :host / :host(.dark) (Tailwind v4 / Shoelace) is not silent", () => {
-    expect(summarise(sheet(":root, :host", ":host(.dark)"))).toEqual(twin);
+    expect(summariseFindings(sheet(":root, :host", ":host(.dark)"))).toEqual(twin);
   });
 });
 
@@ -118,7 +110,7 @@ describe("`:root, :host` stays byte-identical — the host member mints no secon
     const strip = (c: string) =>
       parseStylesheet(c).scopes.map((s) => ({ kind: s.kind, theme: s.theme, n: s.declarations.length }));
     expect(strip(css)).toEqual(strip(rootOnly));
-    expect(summarise(css)).toEqual(summarise(rootOnly));
+    expect(summariseFindings(css)).toEqual(summariseFindings(rootOnly));
   });
 });
 

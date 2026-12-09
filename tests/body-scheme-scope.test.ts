@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { audit } from "../src/audit.js";
 import { parseStylesheet, type Scope } from "../src/parse.js";
-import { resolveCss } from "../src/resolve.js";
+import { summariseFindings } from "./audit-summary.js";
 
 /**
  * A body-scoped no-JS dark-default palette is the dark theme. Inside a
@@ -36,21 +35,13 @@ const flat = (sel: string) => `:root {${LIGHT}}\n@media (prefers-color-scheme: d
 const nested = (sel: string) =>
   `:root {${LIGHT}}\n@media (min-width: 40rem) {\n  @media (prefers-color-scheme: dark) { ${sel} {${NIGHT}} }\n}\n${USE}`;
 
-const summarise = (css: string) => {
-  const r = audit(resolveCss(css));
-  return {
-    themes: r.coverage.map((c) => c.theme),
-    findings: r.findings.map((f) => `${f.rule}: ${f.message}`).sort(),
-  };
-};
-
 const scopesOf = (css: string): readonly Scope[] => parseStylesheet(css).scopes;
 
 describe("a negated body subject inside a prefers-color-scheme block", () => {
-  const htmlTwin = summarise(flat("html:not(.light)"));
+  const htmlTwin = summariseFindings(flat("html:not(.light)"));
 
   it("body:not(.light) reports the dark collision beside the base — its html twin's findings", () => {
-    const body = summarise(flat("body:not(.light)"));
+    const body = summariseFindings(flat("body:not(.light)"));
     expect(body.themes).toEqual(["root", "dark"]);
     expect(body.findings).toHaveLength(1);
     expect(body.findings[0]).toContain('collision: --bg and --surface both resolve to #111111 in theme "dark"');
@@ -58,22 +49,22 @@ describe("a negated body subject inside a prefers-color-scheme block", () => {
   });
 
   it("is byte-identical to its html:not(.light) twin except the subject spelling", () => {
-    expect(summarise(flat("body:not(.light)"))).toEqual(htmlTwin);
+    expect(summariseFindings(flat("body:not(.light)"))).toEqual(htmlTwin);
   });
 
   it("a dark palette collapsed to one value fires the same scale-collapse the html twin fires", () => {
     const collapsed = (sel: string) =>
       `:root { --bg: #ffffff; --bg-hover: #ededed; }\n@media (prefers-color-scheme: dark) { ${sel} { --bg: #111111; --bg-hover: #111111; } }\n.a { color: var(--bg); background: var(--bg-hover); }\n`;
-    const body = summarise(collapsed("body:not(.light)"));
+    const body = summariseFindings(collapsed("body:not(.light)"));
     expect(body.findings).toHaveLength(1);
     expect(body.findings[0]).toContain("scale-collapse: --bg-hover is ΔL* 0.00 from --bg in theme \"dark\"");
-    expect(body).toEqual(summarise(collapsed("html:not(.light)")));
+    expect(body).toEqual(summariseFindings(collapsed("html:not(.light)")));
   });
 
   it("nested inside a media at-rule the scheme block still names the theme — twin-identical", () => {
-    expect(summarise(nested("body:not(.light)"))).toEqual(summarise(nested("html:not(.light)")));
-    expect(summarise(nested("body:not(.light)")).findings).toHaveLength(1);
-    expect(summarise(nested("body:not(.light)")).findings[0]).toContain("collision:");
+    expect(summariseFindings(nested("body:not(.light)"))).toEqual(summariseFindings(nested("html:not(.light)")));
+    expect(summariseFindings(nested("body:not(.light)")).findings).toHaveLength(1);
+    expect(summariseFindings(nested("body:not(.light)")).findings[0]).toContain("collision:");
   });
 
   it("files as a theme scope named by the block's scheme, never a root scope", () => {

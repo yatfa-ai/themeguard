@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { audit } from "../src/audit.js";
 import { parseStylesheet, type Scope } from "../src/parse.js";
 import { resolveCss } from "../src/resolve.js";
 import { CENSUS, fixtureCss } from "./fixture.js";
+import { summariseFindings } from "./audit-summary.js";
 
 /**
  * The document element is the base scope. `:root` names the `html` element
@@ -35,19 +35,11 @@ const BASE = "\n  --surface: #ffffff;\n  --card: #ffffff;\n";
 const DARK = "\n  --surface: #101010;\n  --card: #1c1c1c;\n";
 const withBase = (selector: string) => `${selector} {${BASE}}\n[data-theme="dark"] {${DARK}}\n.a { color: var(--surface); background: var(--card); }\n`;
 
-const summarise = (css: string) => {
-  const r = audit(resolveCss(css));
-  return {
-    themes: r.coverage.map((c) => c.theme),
-    findings: r.findings.map((f) => `${f.rule}: ${f.message}`).sort(),
-  };
-};
-
 const rootScopeOf = (css: string): Scope[] =>
   parseStylesheet(css).scopes.filter((s) => s.kind === "root");
 
 describe("the document element spellings report their :root twin's findings", () => {
-  const twin = summarise(withBase(":root"));
+  const twin = summariseFindings(withBase(":root"));
 
   it("the :root twin reports the light collision and the dark theme", () => {
     expect(twin.themes).toEqual(["root", "dark"]);
@@ -57,7 +49,7 @@ describe("the document element spellings report their :root twin's findings", ()
 
   for (const selector of ["html", ":where(html)", ":is(html)", "html:root", "HTML"]) {
     it(`${selector} is byte-identical to its :root twin`, () => {
-      expect(summarise(withBase(selector))).toEqual(twin);
+      expect(summariseFindings(withBase(selector))).toEqual(twin);
     });
   }
 
@@ -71,7 +63,7 @@ describe("the document element spellings report their :root twin's findings", ()
 });
 
 describe("an OS-preference palette on the document element", () => {
-  const flatTwin = summarise(
+  const flatTwin = summariseFindings(
     `:root {${BASE}}\n@media (prefers-color-scheme: dark) { :root {${DARK}} }\n.a { color: var(--surface); background: var(--card); }\n`,
   );
 
@@ -82,7 +74,7 @@ describe("an OS-preference palette on the document element", () => {
 
   it("@media (prefers-color-scheme: dark) { html { … } } is the same dark theme", () => {
     expect(
-      summarise(
+      summariseFindings(
         `:root {${BASE}}\n@media (prefers-color-scheme: dark) { html {${DARK}} }\n.a { color: var(--surface); background: var(--card); }\n`,
       ),
     ).toEqual(flatTwin);
@@ -90,7 +82,7 @@ describe("an OS-preference palette on the document element", () => {
 
   it("the nested writing html { @media … { … } } too", () => {
     expect(
-      summarise(
+      summariseFindings(
         `:root {${BASE}}\nhtml { @media (prefers-color-scheme: dark) {${DARK}} }\n.a { color: var(--surface); background: var(--card); }\n`,
       ),
     ).toEqual(flatTwin);
@@ -104,7 +96,7 @@ describe("a negated document element inside a prefers-color-scheme block", () =>
   const USE = ".a { color: var(--bg); background: var(--surface); }\n";
   const flat = (sel: string) => `:root {${LIGHT}}\n@media (prefers-color-scheme: dark) { ${sel} {${NIGHT}} }\n${USE}`;
   const nested = (sel: string) => `:root {${LIGHT}}\n${sel} { @media (prefers-color-scheme: dark) {${NIGHT}} }\n${USE}`;
-  const twin = summarise(flat(":root:not(.light)"));
+  const twin = summariseFindings(flat(":root:not(.light)"));
 
   it("the :root:not twin reports the dark collision", () => {
     expect(twin.themes).toEqual(["root", "dark"]);
@@ -114,14 +106,14 @@ describe("a negated document element inside a prefers-color-scheme block", () =>
 
   for (const sel of ["html:not(.light)", 'html:not([data-theme="light"])', "html:not([data-theme=light])", "HTML:not(.light)", ":where(html:not(.light))", "html:not(.a):not(.b)"]) {
     it(`flat @media { ${sel} } is byte-identical to its :root twin`, () => {
-      expect(summarise(flat(sel))).toEqual(twin);
+      expect(summariseFindings(flat(sel))).toEqual(twin);
     });
   }
 
   for (const sel of ["html:not(.light)", 'html:not([data-theme="light"])']) {
     it(`nested ${sel} { @media … } is byte-identical to its :root twin`, () => {
-      expect(summarise(nested(sel))).toEqual(summarise(nested(sel.replace("html", ":root"))));
-      expect(summarise(nested(sel))).toEqual(twin);
+      expect(summariseFindings(nested(sel))).toEqual(summariseFindings(nested(sel.replace("html", ":root"))));
+      expect(summariseFindings(nested(sel))).toEqual(twin);
     });
   }
 
@@ -147,7 +139,7 @@ describe("a negated document element inside a prefers-color-scheme block", () =>
 describe("what is still NOT the base scope", () => {
   // body was the silent control before this slice; the pinned shapes must
   // stay exactly as silent as it is.
-  const control = summarise(`body {${BASE}}\n[data-theme="dark"] {${DARK}}\n.a { color: var(--surface); background: var(--card); }\n`);
+  const control = summariseFindings(`body {${BASE}}\n[data-theme="dark"] {${DARK}}\n.a { color: var(--surface); background: var(--card); }\n`);
 
   for (const selector of [
     "body",
@@ -161,7 +153,7 @@ describe("what is still NOT the base scope", () => {
     "html:has(.dark)",
   ]) {
     it(`${selector} keeps the body reading — no base tokens, no findings`, () => {
-      expect(summarise(`${selector} {${BASE}}\n[data-theme="dark"] {${DARK}}\n.a { color: var(--surface); background: var(--card); }\n`)).toEqual(control);
+      expect(summariseFindings(`${selector} {${BASE}}\n[data-theme="dark"] {${DARK}}\n.a { color: var(--surface); background: var(--card); }\n`)).toEqual(control);
       expect(control.themes).toEqual(["root", "dark"]);
       expect(control.findings).toEqual([]);
     });
@@ -178,7 +170,7 @@ describe("what is still NOT the base scope", () => {
 describe("the theme spellings on the element keep their reading", () => {
   // A light base plus the dark palette under the spelling under test.
   const withDark = (darkSelector: string) => `:root {${BASE}}\n${darkSelector} {${DARK}}\n.a { color: var(--surface); background: var(--card); }\n`;
-  const darkTwin = summarise(withDark('[data-theme="dark"]'));
+  const darkTwin = summariseFindings(withDark('[data-theme="dark"]'));
 
   it("the attribute twin: the light collision stays in root, the dark theme stays clean", () => {
     expect(darkTwin.themes).toEqual(["root", "dark"]);
@@ -188,7 +180,7 @@ describe("the theme spellings on the element keep their reading", () => {
 
   for (const darkSelector of ["html.dark", "html[data-theme=dark]", "HTML.dark"]) {
     it(`${darkSelector} reports exactly the attribute twin's findings — never a base scope`, () => {
-      expect(summarise(withDark(darkSelector))).toEqual(darkTwin);
+      expect(summariseFindings(withDark(darkSelector))).toEqual(darkTwin);
     });
   }
 });

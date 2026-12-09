@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { audit } from "../src/audit.js";
 import { resolveCss } from "../src/resolve.js";
+import { summariseCollisions } from "./audit-summary.js";
 
 /**
  * Class-based dark/light themes — `.dark`, `html.dark`, `body.dark`,
@@ -29,19 +30,8 @@ const DARK_BODY = `
 `;
 const withSelector = (selector: string) => `${ROOT}\n${selector} {${DARK_BODY}}\n`;
 
-const summarise = (css: string) => {
-  const r = audit(resolveCss(css));
-  return {
-    themes: r.coverage.map((c) => c.theme),
-    collisions: r.findings
-      .filter((f) => f.rule === "collision")
-      .map((f) => `${f.theme}: ${f.tokens.join(" == ")}`)
-      .sort(),
-  };
-};
-
 describe("class-based themes are the dark theme", () => {
-  const twin = summarise(withSelector('[data-theme="dark"]'));
+  const twin = summariseCollisions(withSelector('[data-theme="dark"]'));
 
   it("the attribute twin reports the dark collision across two themes", () => {
     expect(twin.themes).toEqual(["root", "dark"]);
@@ -51,13 +41,13 @@ describe("class-based themes are the dark theme", () => {
 
   for (const selector of [".dark", "html.dark", "body.dark", ":root.dark", "html:root.dark"]) {
     it(`${selector} reports the same findings as [data-theme="dark"], labelled dark`, () => {
-      expect(summarise(withSelector(selector))).toEqual(twin);
+      expect(summariseCollisions(withSelector(selector))).toEqual(twin);
     });
   }
 
   it("a nested &.dark inside :root is the dark scope too", () => {
     const css = `${ROOT}\n:root { &.dark {${DARK_BODY}} }\n`;
-    expect(summarise(css)).toEqual(twin);
+    expect(summariseCollisions(css)).toEqual(twin);
   });
 });
 

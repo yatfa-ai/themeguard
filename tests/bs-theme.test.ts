@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { audit } from "../src/audit.js";
 import { parseStylesheet } from "../src/parse.js";
 import { resolveCss } from "../src/resolve.js";
+import { summariseCollisions } from "./audit-summary.js";
 
 /**
  * Bootstrap 5.3 colour modes — `[data-bs-theme=dark]` — are themes exactly as
@@ -33,19 +33,8 @@ const withSelector = (selector: string) => `${ROOT}\n${selector} {${DARK_BODY}}\
 const scopesOf = (css: string) =>
   parseStylesheet(css).scopes.map((s) => ({ kind: s.kind, theme: s.theme }));
 
-const summarise = (css: string) => {
-  const r = audit(resolveCss(css));
-  return {
-    themes: r.coverage.map((c) => c.theme),
-    collisions: r.findings
-      .filter((f) => f.rule === "collision")
-      .map((f) => `${f.theme}: ${f.tokens.join(" == ")}`)
-      .sort(),
-  };
-};
-
 describe("[data-bs-theme] is a theme like [data-theme]", () => {
-  const twin = summarise(withSelector('[data-theme="dark"]'));
+  const twin = summariseCollisions(withSelector('[data-theme="dark"]'));
 
   it("the data-theme twin reports two themes", () => {
     expect(twin.themes).toEqual(["root", "dark"]);
@@ -58,7 +47,7 @@ describe("[data-bs-theme] is a theme like [data-theme]", () => {
     "[ data-bs-theme = dark ]",
   ]) {
     it(`${selector} reports the same findings as [data-theme="dark"]`, () => {
-      expect(summarise(withSelector(selector))).toEqual(twin);
+      expect(summariseCollisions(withSelector(selector))).toEqual(twin);
     });
   }
 
