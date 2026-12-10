@@ -1,9 +1,8 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { parseConfigDocument } from "../src/config.js";
-import { EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, runCli, type CliIo } from "../src/cli.js";
+import { EXIT_ERROR, EXIT_FINDINGS, EXIT_OK } from "../src/cli.js";
 import { loadStylesheet } from "../src/load.js";
 import {
   parseStylesheet,
@@ -14,6 +13,7 @@ import {
 import { resolveStylesheet } from "../src/resolve.js";
 import { scaleCollapseRule } from "../src/rules/scale-collapse.js";
 import { fixtureWriter, scratchDir } from "./fixture.js";
+import { run } from "./run.js";
 
 /**
  * The `themeAttributes` configuration key — naming additional ATTRIBUTE
@@ -326,20 +326,7 @@ describe("load — the refusal and the recognition", () => {
 });
 
 describe("the CLI — exit 2 without the key, the audited finding with it", () => {
-  let cliDir: string;
-  beforeAll(() => {
-    cliDir = mkdtempSync(join(tmpdir(), "themeguard-attr-cli-"));
-    mkdirSync(cliDir, { recursive: true });
-  });
-  afterAll(() => {
-    rmSync(cliDir, { recursive: true, force: true });
-  });
-  const run = (...args: string[]) => {
-    const out: string[] = [];
-    const err: string[] = [];
-    const io: CliIo = { out: (l) => out.push(l), err: (l) => err.push(l) };
-    return { code: runCli(args, io), out, err };
-  };
+  const cliDir = scratchDir("attr-cli");
 
   it("an unnamed attribute palette exits 2 with the fix on stderr", () => {
     const path = join(cliDir, "slate.css");

@@ -1,12 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { audit } from "../src/audit.js";
-import { EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, runCli, type CliIo } from "../src/cli.js";
+import { EXIT_ERROR, EXIT_FINDINGS, EXIT_OK } from "../src/cli.js";
 import { parseStylesheet } from "../src/parse.js";
 import { resolveCss } from "../src/resolve.js";
 import { summariseFindings } from "./audit-summary.js";
+import { runSheet } from "./run.js";
 
 /**
  * `@scope (<root>) { :scope { … } }` is the scope root's own palette: inside the
@@ -40,26 +38,6 @@ const DARK = `
 const flat = (selector: string) => `${ROOT}\n${selector} { ${DARK} }\n`;
 const scoped = (selector: string) => `${ROOT}\n@scope (${selector}) { :scope { ${DARK} } }\n`;
 
-let dir: string;
-let n = 0;
-beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), "themeguard-scope-"));
-});
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-const cli = (css: string, config?: string) => {
-  n += 1;
-  const sub = join(dir, `case${n}`);
-  mkdirSync(sub);
-  const path = join(sub, "file.css");
-  writeFileSync(path, css, "utf8");
-  if (config !== undefined) writeFileSync(join(sub, "themeguard.config.json"), config, "utf8");
-  const out: string[] = [];
-  const err: string[] = [];
-  const io: CliIo = { out: (l) => out.push(l), err: (l) => err.push(l) };
-  return { code: runCli([path], io), out: out.join("\n"), err: err.join("\n") };
-};
-
 describe("criterion 1 — @scope (.dark) reads as .dark", () => {
   const twin = summariseFindings(flat(".dark"));
 
@@ -73,10 +51,10 @@ describe("criterion 1 — @scope (.dark) reads as .dark", () => {
   });
 
   it("exits 1 through the CLI like the twin", () => {
-    expect(cli(flat(".dark")).code).toBe(EXIT_FINDINGS);
-    const r = cli(scoped(".dark"));
+    expect(runSheet(flat(".dark")).code).toBe(EXIT_FINDINGS);
+    const r = runSheet(scoped(".dark"));
     expect(r.code).toBe(EXIT_FINDINGS);
-    expect(r.out).not.toContain("No findings.");
+    expect(r.stdout).not.toContain("No findings.");
   });
 
   it("`&` denotes the root as `:scope` does, and so do direct body declarations", () => {
@@ -94,23 +72,23 @@ describe("criterion 1 — @scope (.dark) reads as .dark", () => {
 
 describe("criterion 2 — an unnamed class palette is refused, a configured one audited", () => {
   it("@scope (.hc) with no config exits 2 naming .hc and the themes key, like the flat twin", () => {
-    const twin = cli(flat(".hc"));
+    const twin = runSheet(flat(".hc"));
     expect(twin.code).toBe(EXIT_ERROR);
-    const r = cli(scoped(".hc"));
+    const r = runSheet(scoped(".hc"));
     expect(r.code).toBe(EXIT_ERROR);
     const strip = (e: string) => e.replace(/\/case\d+\//g, "/");
-    expect(strip(r.err)).toBe(strip(twin.err));
-    expect(r.err).toContain(".hc");
-    expect(r.err).toContain("themes");
+    expect(strip(r.stderr)).toBe(strip(twin.stderr));
+    expect(r.stderr).toContain(".hc");
+    expect(r.stderr).toContain("themes");
   });
 
   it('with {"themes":["hc"]} it audits as theme hc, finding for finding like the twin', () => {
     const config = JSON.stringify({ themes: ["hc"] });
-    const twin = cli(flat(".hc"), config);
-    const r = cli(scoped(".hc"), config);
+    const twin = runSheet(flat(".hc"), config);
+    const r = runSheet(scoped(".hc"), config);
     expect(r.code).toBe(EXIT_FINDINGS);
-    expect(r.out.split("\n").slice(1)).toEqual(twin.out.split("\n").slice(1));
-    expect(r.out).toContain("hc");
+    expect(r.stdout.split("\n").slice(1)).toEqual(twin.stdout.split("\n").slice(1));
+    expect(r.stdout).toContain("hc");
   });
 });
 
@@ -129,10 +107,10 @@ describe("criterion 4 — a component scope stays other, with no refusal", () =>
 `;
 
   it("yields no finding, no refusal, and the token stays declared", () => {
-    const r = cli(css);
+    const r = runSheet(css);
     expect(r.code).toBe(EXIT_OK);
-    expect(r.err).toBe("");
-    expect(r.out).toContain("unresolved-reference (0)");
+    expect(r.stderr).toBe("");
+    expect(r.stdout).toContain("unresolved-reference (0)");
     const sheet = parseStylesheet(css);
     const scope = sheet.scopes.find((s) => s.declarations.some((d) => d.name === "--card-bg"));
     expect(scope?.kind).toBe("other");

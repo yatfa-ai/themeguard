@@ -2,10 +2,10 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { audit } from "../src/audit.js";
-import { runCli, type CliIo } from "../src/cli.js";
 import { resolveCss } from "../src/resolve.js";
 import { scaleCollapseRule, type SkippedPair } from "../src/rules/scale-collapse.js";
 import { scratchDir } from "./fixture.js";
+import { run } from "./run.js";
 
 // An ABSENT skipped pair whose members are declared only where no theme view
 // can reach them (here a `.card` block — a scope that is neither :root nor a
@@ -64,13 +64,9 @@ describe("absent pair declared only outside every theme view", () => {
   it("prints the skipped line with no 'declared only in' clause", () => {
     const path = join(tmp, "card.css");
     writeFileSync(path, CSS, "utf8");
-    const out: string[] = [];
-    const io: CliIo = { out: (l) => out.push(l), err: () => {} };
-    runCli([path], io);
     // Trimmed because the report indents the skipped line two spaces.
-    const lines = out
-      .join("\n")
-      .split("\n")
+    const lines = run(path)
+      .stdout.split("\n")
       .map((l) => l.trim())
       .filter((l) => l.startsWith("[skipped]"));
     expect(lines).toEqual([

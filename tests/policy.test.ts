@@ -10,8 +10,6 @@ import {
   EXIT_FINDINGS,
   EXIT_OK,
   formatReport,
-  runCli,
-  type CliIo,
 } from "../src/cli.js";
 import { fixtureCss, fixtureStubCss, FIXTURE_PATH, fixtureWriter, scratchDir } from "./fixture.js";
 import { expectReportKeyOrder } from "./report-keys.js";
@@ -683,12 +681,9 @@ describe("the skipped channel — the policy partitions the second output", () =
 
   it("--json serves `skippedDisabled` after `skipped`, rows whole, empty when no rule is off", () => {
     const plainPath = write("skipped-json-plain.css", SKIPPED_ONLY_CSS);
-    const out: string[] = [];
-    const err: string[] = [];
-    const io: CliIo = { out: (l) => out.push(l), err: (l) => err.push(l) };
-    const code = runCli(["--json", plainPath], io);
-    expect(code).toBe(EXIT_OK);
-    const report = JSON.parse(out.join("\n")) as Record<string, unknown>;
+    const plain = run("--json", plainPath);
+    expect(plain.code).toBe(EXIT_OK);
+    const report = JSON.parse(plain.stdout) as Record<string, unknown>;
     expectReportKeyOrder(report);
     // Additive, not absent: the leg is an empty array wherever no rule is
     // off — the same status `suppressedDisabled` has always had.
@@ -697,10 +692,9 @@ describe("the skipped channel — the policy partitions the second output", () =
 
     config("skipped-json", { "suppress-rule": ["scale-collapse"] });
     const path = write("skipped-json/sheet.css", SKIPPED_ONLY_CSS);
-    const out2: string[] = [];
-    const io2: CliIo = { out: (l) => out2.push(l), err: () => {} };
-    expect(runCli(["--json", path], io2)).toBe(EXIT_OK);
-    const policyReport = JSON.parse(out2.join("\n")) as {
+    const withPolicy = run("--json", path);
+    expect(withPolicy.code).toBe(EXIT_OK);
+    const policyReport = JSON.parse(withPolicy.stdout) as {
       skipped: unknown[];
       skippedDisabled: {
         skipped: { base: string; state: string; theme: string; reason: string };

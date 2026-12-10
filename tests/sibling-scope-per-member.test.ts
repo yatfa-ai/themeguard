@@ -1,8 +1,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runCli, type CliIo } from "../src/cli.js";
 import { scratchDir } from "./fixture.js";
+import { run } from "./run.js";
 
 // siblingScopeClause (src/cli.ts) has two shapes. When both members live in the
 // SAME themes it reads as one fact ("the pair is declared only in ..."); in every
@@ -13,12 +13,8 @@ const tmp = scratchDir("sibling");
 function skippedLines(name: string, css: string): string[] {
   const path = join(tmp, name);
   writeFileSync(path, css, "utf8");
-  const out: string[] = [];
-  const io: CliIo = { out: (l) => out.push(l), err: () => {} };
-  runCli([path], io);
-  return out
-    .join("\n")
-    .split("\n")
+  return run(path)
+    .stdout.split("\n")
     .map((l) => l.trim())
     .filter((l) => l.startsWith("[skipped]"));
 }

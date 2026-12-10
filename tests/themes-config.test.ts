@@ -1,14 +1,14 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { audit } from "../src/audit.js";
 import { parseConfigDocument, type ConfigDocument } from "../src/config.js";
-import { EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, runCli, type CliIo } from "../src/cli.js";
+import { EXIT_ERROR, EXIT_FINDINGS, EXIT_OK } from "../src/cli.js";
 import { loadStylesheet } from "../src/load.js";
 import { parseStylesheet, unrecognisedClassTheme, unrecognisedClassThemes } from "../src/parse.js";
 import { resolveStylesheet } from "../src/resolve.js";
 import { FIXTURE_PATH, fixtureCss, fixtureWriter, scratchDir } from "./fixture.js";
+import { run } from "./run.js";
 
 /**
  * The `themes` configuration key — naming additional class themes.
@@ -491,25 +491,7 @@ describe("load — the refusal and the recognition", () => {
 });
 
 describe("cli — exit codes and diagnostics", () => {
-  let cliDir: string;
-
-  beforeAll(() => {
-    cliDir = join(mkdtempSync(join(tmpdir(), "themeguard-themes-cli-")), "run");
-    mkdirSync(cliDir, { recursive: true });
-  });
-
-  afterAll(() => {
-    rmSync(join(cliDir, ".."), { recursive: true, force: true });
-  });
-
-  const run = (
-    ...args: string[]
-  ): { code: number; out: string[]; err: string[] } => {
-    const out: string[] = [];
-    const err: string[] = [];
-    const io: CliIo = { out: (l) => out.push(l), err: (l) => err.push(l) };
-    return { code: runCli(args, io), out, err };
-  };
+  const cliDir = scratchDir("themes-cli");
 
   it("without the key: exit 2, prose on stderr, nothing on stdout", () => {
     const path = join(cliDir, "gap.css");

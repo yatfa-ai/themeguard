@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { audit } from "../src/audit.js";
-import { EXIT_FINDINGS, EXIT_OK, runCli, type CliIo } from "../src/cli.js";
+import { EXIT_FINDINGS, EXIT_OK } from "../src/cli.js";
 import { resolveCss } from "../src/resolve.js";
 import { scaleCollapseRule } from "../src/rules/scale-collapse.js";
 import { TokenNames } from "../src/rules/tokens.js";
+import { run } from "./run.js";
 import { fixtureWriter, scratchDir } from "./fixture.js";
 
 /**
@@ -178,15 +179,9 @@ describe("themeguard CLI — the collapsed hierarchy from the ticket", () => {
 [data-theme="dark"] { --text:#eee; --text-muted:#999; --text-faint:#9a9a9a; }
 body{color:var(--text)} .a{color:var(--text-muted)} .b{color:var(--text-faint)}`;
 
-  function cli(...args: string[]): { code: number; out: string } {
-    const out: string[] = [];
-    const io: CliIo = { out: (l) => out.push(l), err: () => undefined };
-    return { code: runCli(args, io), out: out.join("\n") };
-  }
-
   it("exits 1 with exactly one scale-collapse finding, in dark, none for root", () => {
     const path = fixture("repro/s.css", repro);
-    const { code, out } = cli(path);
+    const { code, stdout: out } = run(path);
     expect(code).toBe(EXIT_FINDINGS);
     const rows = out.split("\n").filter((l) => l.startsWith("  [scale-collapse]"));
     expect(rows).toHaveLength(1);
@@ -201,7 +196,7 @@ body{color:var(--text)} .a{color:var(--text-muted)} .b{color:var(--text-faint)}`
       "ok/s.css",
       repro.replace("--text-faint:#666", "--text-faint:#888").replace("#9a9a9a", "#666666"),
     );
-    expect(cli(path).code).toBe(EXIT_OK);
+    expect(run(path).code).toBe(EXIT_OK);
   });
 });
 
