@@ -247,6 +247,20 @@ Deliberately not taken: a media prelude whose condition is more than the one fea
 *part* of a compound condition is not a palette of its own; modelling that honestly needs
 condition-aware tables, which this package does not pretend to have.
 
+**`@scope`.** Inside `@scope (<root>) { … }` the selectors `:scope` and `&` denote the root, and declarations
+written directly in the body are declarations on it. themeguard reads the root where a parent rule would stand, so
+`@scope (.dark) { :scope { … } }` is the same palette as `.dark { … }`, `@scope ([data-theme=dark])` as
+`[data-theme=dark]`, `@scope (:root.dark)` as `:root.dark`, and a class named in the `themes` key
+(`@scope (.hc)` with `{"themes": ["hc"]}`) is that theme. A palette under a root themeguard cannot recognise meets
+the same refusal its flat `.hc { … }` twin does (exit `2`, naming the class and the `themes` key); a component scope
+(`@scope (.card) { :scope { --card-bg: … } }`) stays an `other` scope with no refusal, and so does a descendant
+inside the scope (`:scope .child { … }`, or a bare `.child { … }`).
+
+Deliberately not taken: a `to (<limit>)` clause, a root that is a selector list (`@scope (.dark, .hc)`) or carries
+a combinator (`@scope (.a .b)`), and a bare `@scope { … }` all keep today's reading — a transparent nesting
+at-rule whose `:scope` block is an `other` scope. Scoping proximity and the lower limit are not modelled: the root
+is taken to be the element the selector names, wherever it sits.
+
 ### Colour formats
 
 A token is judged only if its value is a colour themeguard can place in sRGB. Recognised:
