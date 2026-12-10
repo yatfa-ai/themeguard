@@ -3,13 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { audit } from "../src/audit.js";
-import { EXIT_FINDINGS, EXIT_OK, runCli, type CliIo } from "../src/cli.js";
+import { EXIT_FINDINGS, EXIT_OK } from "../src/cli.js";
 import { scanIgnoreDirectives } from "../src/directives.js";
 import { loadStylesheet } from "../src/load.js";
 import { parseStylesheet } from "../src/parse.js";
 import { positionClause, type FindingSite } from "../src/rules/finding.js";
 import { resolveCss, resolveStylesheet } from "../src/resolve.js";
 import { FIXTURE_PATH, fixtureCss } from "./fixture.js";
+import { run } from "./run.js";
 
 /**
  * The import closure — 0.1.10.
@@ -52,12 +53,6 @@ const writeSheet = (name: string, css: string, base: string = dir): string => {
 
 const messagesOf = (path: string): string[] =>
   audit(resolveStylesheet(loadStylesheet(path))).findings.map((f) => f.message);
-
-const run = (...args: string[]): { code: number; out: string[] } => {
-  const out: string[] = [];
-  const io: CliIo = { out: (l) => out.push(l), err: () => {} };
-  return { code: runCli(args, io), out };
-};
 
 describe("the parser collects @import statements", () => {
   it("collects the quoted form with its specifier and line", () => {

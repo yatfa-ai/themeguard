@@ -1,6 +1,9 @@
 import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { afterAll } from "vitest";
 import { runCli, type CliIo } from "../src/cli.js";
 
 export interface Run {
@@ -17,6 +20,35 @@ export function run(...args: string[]): Run {
   const io: CliIo = { out: (l) => out.push(l), err: (l) => err.push(l) };
   const code = runCli(args, io);
   return { code, out, err, stdout: out.join("\n"), stderr: err.join("\n") };
+}
+
+let sheetRoot: string | undefined;
+let sheetCase = 0;
+afterAll(() => {
+  if (sheetRoot !== undefined) rmSync(sheetRoot, { recursive: true, force: true });
+  sheetRoot = undefined;
+});
+
+/**
+ * Write `css` as `file.css` inside a fresh `case<n>` directory (with `config`
+ * as `themeguard.config.json` beside it when given) and return the sheet's
+ * path. The per-case directory isolates config discovery between cases; the
+ * scratch root is created on first use and removed when the suite finishes.
+ */
+export function writeSheet(css: string, config?: string): string {
+  sheetRoot ??= mkdtempSync(join(tmpdir(), "themeguard-cli-"));
+  sheetCase += 1;
+  const sub = join(sheetRoot, `case${sheetCase}`);
+  mkdirSync(sub);
+  const path = join(sub, "file.css");
+  writeFileSync(path, css, "utf8");
+  if (config !== undefined) writeFileSync(join(sub, "themeguard.config.json"), config, "utf8");
+  return path;
+}
+
+/** `writeSheet(css, config)` then `run(path)`. */
+export function runSheet(css: string, config?: string): Run {
+  return run(writeSheet(css, config));
 }
 
 /** The one `[unmatched]` row of a report, or `undefined` when there is none. */

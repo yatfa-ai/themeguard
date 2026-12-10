@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { EXIT_ERROR, EXIT_FINDINGS, EXIT_OK, runCli } from "../src/cli.js";
+import { EXIT_ERROR, EXIT_FINDINGS, EXIT_OK } from "../src/cli.js";
 import { loadStylesheet } from "../src/load.js";
 import { parseStylesheet } from "../src/parse.js";
 import { run } from "./run.js";
@@ -350,11 +350,9 @@ describe("--json carries the closure's directives whole", () => {
   it("a suppressed entry from an imported member carries its origin and its source spelling", () => {
     write("json/card.css", CARD_WITH_DIRECTIVE);
     const entry = write("json/app.css", COMPOSER);
-    const out: string[] = [];
-    const err: string[] = [];
-    const code = runCli(["--json", entry], { out: (l) => out.push(l), err: (l) => err.push(l) });
-    expect(code).toBe(EXIT_OK);
-    const report = JSON.parse(out[0]!) as {
+    const r = run("--json", entry);
+    expect(r.code).toBe(EXIT_OK);
+    const report = JSON.parse(r.out[0]!) as {
       suppressed: { entry: Record<string, unknown> }[];
     };
     expect(report.suppressed).toHaveLength(1);
@@ -364,6 +362,5 @@ describe("--json carries the closure's directives whole", () => {
       source: "card.css:3",
       origin: "card.css",
     });
-    void err;
   });
 });

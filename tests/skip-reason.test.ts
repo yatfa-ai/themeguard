@@ -2,10 +2,11 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { audit } from "../src/audit.js";
-import { formatReport, runCli, type CliIo } from "../src/cli.js";
+import { formatReport } from "../src/cli.js";
 import { resolveCss } from "../src/resolve.js";
 import { scaleCollapseRule, type SkippedPair } from "../src/rules/scale-collapse.js";
 import { fixtureWriter, scratchDir } from "./fixture.js";
+import { run } from "./run.js";
 
 /**
  * THE SKIPPED ROW'S REASON, SPLIT ON THE SKIP BRANCH'S OWN ARMS (0.1.25).
@@ -47,13 +48,6 @@ import { fixtureWriter, scratchDir } from "./fixture.js";
 const tmp = scratchDir("skip");
 
 const fixture = fixtureWriter(tmp);
-
-function run(...args: string[]): { code: number; stdout: string } {
-  const out: string[] = [];
-  const io: CliIo = { out: (l) => out.push(l), err: () => {} };
-  const code = runCli(args, io);
-  return { code, stdout: out.join("\n") };
-}
 
 function reasonOf(skipped: readonly SkippedPair[], base: string, theme: string): string | undefined {
   return skipped.find((s) => s.base === base && s.theme === theme)?.reason;

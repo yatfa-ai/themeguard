@@ -2,13 +2,14 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { audit } from "../src/audit.js";
-import { EXIT_FINDINGS, EXIT_OK, runCli, type CliIo } from "../src/cli.js";
+import { EXIT_FINDINGS, EXIT_OK } from "../src/cli.js";
 import { scanIgnoreDirectives } from "../src/directives.js";
 import { loadStylesheet } from "../src/load.js";
 import { parseStylesheet } from "../src/parse.js";
 import { readFileSync } from "node:fs";
 import { resolveStylesheet } from "../src/resolve.js";
 import { fixtureWriter, scratchDir } from "./fixture.js";
+import { run } from "./run.js";
 
 /**
  * Rule 8 — UNRESOLVED IMPORT.
@@ -35,14 +36,6 @@ const tmp = scratchDir("unresolved-import");
 const cssFixture = fixtureWriter(tmp);
 
 const findingsOf = (path: string) => audit(resolveStylesheet(loadStylesheet(path))).findings;
-
-function run(...args: string[]): { code: number; stdout: string; stderr: string } {
-  const out: string[] = [];
-  const err: string[] = [];
-  const io: CliIo = { out: (l) => out.push(l), err: (l) => err.push(l) };
-  const code = runCli(args, io);
-  return { code, stdout: out.join("\n"), stderr: err.join("\n") };
-}
 
 describe("the loader records failed relative edges", () => {
   it("a missing target is recorded with the specifier as written and the classification", () => {

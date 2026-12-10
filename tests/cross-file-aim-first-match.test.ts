@@ -1,10 +1,11 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { audit, crossFileAims } from "../src/audit.js";
-import { runCli, EXIT_FINDINGS, type CliIo } from "../src/cli.js";
+import { EXIT_FINDINGS } from "../src/cli.js";
 import { loadStylesheet } from "../src/load.js";
 import { resolveStylesheet } from "../src/resolve.js";
 import { fixtureWriter, scratchDir } from "./fixture.js";
+import { run } from "./run.js";
 
 const tmp = scratchDir("aim-first-match");
 
@@ -26,10 +27,7 @@ function entryFile(dir: string): string {
 describe("crossFileAims — two live identity-matches, no own-file site", () => {
   it("the printed row points at the FIRST dead token's declaration, not the last", () => {
     const entry = entryFile("cli");
-    const out: string[] = [];
-    const io: CliIo = { out: (l) => out.push(l), err: () => {} };
-    const code = runCli([entry], io);
-    const stdout = out.join("\n");
+    const { code, out, stdout } = run(entry);
     expect(code).toBe(EXIT_FINDINGS);
     expect(stdout).toContain("dead-token (2)");
     expect(stdout).toContain("--alpha is declared at tokens.css:2");
