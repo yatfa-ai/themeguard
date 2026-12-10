@@ -1368,14 +1368,17 @@ function findAmpersand(selector: string): number {
  * component within the base scope, not the base scope, exactly as the flat
  * `:root .card` is.
  */
-function resolveNestedSelector(prelude: string, parent: string): string {
+function resolveNestedSelector(prelude: string, parent: string, inScope = false): string {
   const parentSelectors = splitSelectorList(parent);
   const parentIsCompound =
     parentSelectors.length === 1 && splitCombinators(parentSelectors[0] as string).length === 1;
   const target = parentIsCompound ? (parentSelectors[0] as string) : "*";
 
   return splitSelectorList(prelude)
-    .map((selector) => {
+    .map((raw) => {
+      // Directly inside `@scope (<root>)`, `:scope` denotes the scope root, the
+      // same element `&` denotes — so it is read as `&` and resolved below.
+      const selector = inScope ? replaceScopePseudo(raw) : raw;
       if (findAmpersand(selector) === -1) return `* ${selector}`;
       let out = selector;
       for (;;) {
@@ -1385,6 +1388,33 @@ function resolveNestedSelector(prelude: string, parent: string): string {
       }
     })
     .join(", ");
+}
+
+/** Rewrite every `:scope` outside a string to `&` (see {@link resolveNestedSelector}). */
+function replaceScopePseudo(selector: string): string {
+  const outside = new Set(outsideStrings(selector));
+  return selector.replace(/:scope(?![\w-])/gi, (m, at: number) => (outside.has(at) ? "&" : m));
+}
+
+/**
+ * The scope root an `@scope (<root>) { … }` prelude names, or `null` when the
+ * prelude is not one this reader models.
+ *
+ * Only the plain form is read: exactly one parenthesised root that is ONE
+ * compound selector. A `to (<limit>)` clause, a selector-list root, a root
+ * carrying a combinator, an empty root (`@scope { … }`) and a root that itself
+ * writes `&` or `:scope` all keep today's reading — a transparent nesting
+ * at-rule — which is a stated limit in the README's Scope section. Proximity
+ * and the lower limit are never modelled.
+ */
+function scopeRootOf(rawPrelude: string): string | null {
+  const open = rawPrelude.search(/\(/);
+  if (!/^@scope\s*\(/i.test(rawPrelude) || open === -1) return null;
+  if (closingParen(rawPrelude, open) !== rawPrelude.length - 1) return null;
+  const root = rawPrelude.slice(open + 1, -1).trim();
+  if (root === "" || /&|:scope/i.test(root)) return null;
+  if (splitSelectorList(root).length !== 1 || splitCombinators(root).length !== 1) return null;
+  return root;
 }
 
 /** Split a block body on top-level `;`, respecting parens and strings. */
@@ -1568,7 +1598,14 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
   const imports: StylesheetImport[] = [];
   let sawQualifiedRule = false;
 
-  const walk = (from: number, to: number, parent: string | null, scheme: "dark" | "light" | null, topLevel = false): void => {
+  const walk = (
+    from: number,
+    to: number,
+    parent: string | null,
+    scheme: "dark" | "light" | null,
+    topLevel = false,
+    inScope = false,
+  ): void => {
     let i = from;
     let preludeStart = from;
     let depth = 0;
@@ -1602,7 +1639,7 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
           // Resolved here so one classifier judges every selector.
           const selector =
             parent !== null && !rawSelector.startsWith("@")
-              ? resolveNestedSelector(rawSelector, parent)
+              ? resolveNestedSelector(rawSelector, parent, inScope)
               : rawSelector;
           const bodyStart = blockStart + 1;
           const body = css.slice(bodyStart, i);
@@ -1634,22 +1671,42 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
             // it names is carried onto the root scopes below and inherited by
             // everything nested inside, the nearest condition winning.
             const ownScheme = colorSchemeOf(rawSelector);
-            walk(bodyStart, i, parent, ownScheme ?? scheme);
+            // `@scope (<root>)` is the one nesting at-rule that names a
+            // SUBJECT: inside it `:scope` and `&` denote the root, and
+            // declarations written directly in its body are declarations on
+            // the root. So the root stands where a parent rule would, and a
+            // palette written `@scope (.dark) { :scope { … } }` reads exactly
+            // like `.dark { … }`. Only at the top level of a sheet (or of
+            // another at-rule): inside a style rule the enclosing rule is the
+            // parent and keeps today's reading.
+            const scopeRoot = parent === null ? scopeRootOf(rawSelector) : null;
+            const effParent = scopeRoot ?? parent;
+            walk(
+              bodyStart,
+              i,
+              effParent,
+              ownScheme ?? scheme,
+              false,
+              scopeRoot !== null ? true : inScope,
+            );
             // Declarations written DIRECTLY in a nested at-rule body belong to
             // the parent rule's subject, conditionally — `:root { @media print
             // { --p: … } }` declares `--p` on `:root`. Reported under that
             // parent, which is the same answer the flat `@media print { :root {
             // --p: … } }` already gets; dropping them would be the silent loss
             // this file's header promises against.
-            if (parent !== null) {
+            if (effParent !== null) {
               const conditional = readDeclarations(body, bodyStart, lines);
-              const parentMatches = classifySelectors(parent, recognition, ownScheme);
+              // An `@scope` carries the colour-scheme condition it sits in; a
+              // condition at-rule carries its own.
+              const declScheme = scopeRoot !== null ? scheme : ownScheme;
+              const parentMatches = classifySelectors(effParent, recognition, declScheme);
               references.push(
                 ...readReferences(
                   body,
                   bodyStart,
                   lines,
-                  parent,
+                  effParent,
                   parentMatches.map((m) => m.kind),
                 ),
               );
@@ -1657,7 +1714,7 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
                 for (const { kind, theme, matchedSelector, baseRank } of parentMatches) {
                   scopes.push({
                     kind,
-                    selector: parent,
+                    selector: effParent,
                     matchedSelector,
                     theme,
                     // The condition these declarations are live under is THIS
@@ -1667,7 +1724,7 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
                     // outer context here would claim more than is known. Only
                     // a root scope carries it; only the resolver's root fold
                     // ever read it.
-                    ...(kind === "root" && ownScheme ? { colorScheme: ownScheme } : {}),
+                    ...(kind === "root" && declScheme ? { colorScheme: declScheme } : {}),
                     // The declaring spelling's cascade rank — root scopes
                     // only, the key the resolver's base fold sorts on.
                     ...(kind === "root" ? { baseRank } : {}),
