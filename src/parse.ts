@@ -89,6 +89,13 @@
 import { commentSpans } from "./comments.js";
 import type { IgnoreDirective } from "./directives.js";
 
+/**
+ * The palette condition a media query can name on a root scope, and — verbatim
+ * — the name of the theme it becomes: the two `prefers-color-scheme` values,
+ * and the two single-feature `prefers-contrast` values.
+ */
+export type PaletteCondition = "dark" | "light" | "contrast-more" | "contrast-less";
+
 /** Which of the recognised declaration shapes a block is. */
 export type ScopeKind = "root" | "theme" | "theme-inline" | "other";
 
@@ -124,8 +131,10 @@ export interface Scope {
    */
   readonly theme: string | null;
   /**
-   * The `prefers-color-scheme` value of the nearest enclosing conditional
-   * at-rule, on the root scopes that condition applies to — `dark` or `light`.
+   * The `prefers-color-scheme` value (`dark` | `light`) — or the single
+   * `prefers-contrast` feature (`contrast-more` | `contrast-less`, the names
+   * the resulting themes carry) — of the nearest enclosing conditional
+   * at-rule, on the root scopes that condition applies to.
    * Absent when no such at-rule encloses the block, and set on `kind ===
    * "root"` scopes only: a conditioned `:root` is NOT a cascade over the base
    * (both blocks are live, selected by the OS setting), so the resolver reads
@@ -139,7 +148,7 @@ export interface Scope {
    * unconditional reading: today's behaviour, stated as a limit rather than a
    * silent guess. See {@link colorSchemeOf}.
    */
-  readonly colorScheme?: "dark" | "light";
+  readonly colorScheme?: PaletteCondition;
   /**
    * Cascade rank among the BASE scopes, set on `kind === "root"` scopes only:
    * which of three specificity classes the declaring spelling sits in. The
@@ -1253,14 +1262,19 @@ function classifyOne(
 function classifySelectors(
   prelude: string,
   recognition: Recognition,
-  scheme: "dark" | "light" | null = null,
+  scheme: PaletteCondition | null = null,
 ): { kind: ScopeKind; theme: string | null; matchedSelector: string; baseRank?: number }[] {
   const selectors = splitSelectorList(prelude);
   const solo = selectors.length === 1;
+  // The negation arms (`html:not(.light)`, `body:not(.light)`) read the media
+  // query as a DARK witness, which only a colour-scheme condition is; a
+  // contrast condition says nothing about which scheme the negation excludes,
+  // so under it those shapes keep today's reading.
+  const colourScheme = scheme === "dark" || scheme === "light" ? scheme : null;
   const matched: { kind: ScopeKind; theme: string | null; matchedSelector: string; baseRank?: number }[] = [];
   const seen = new Set<string>();
   for (const selector of selectors) {
-    for (const { kind, theme, matched: matchedSelector, baseRank } of classifyOne(selector, recognition, solo, null, scheme)) {
+    for (const { kind, theme, matched: matchedSelector, baseRank } of classifyOne(selector, recognition, solo, null, colourScheme)) {
       const key = `${kind}\u0000${theme ?? ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1558,6 +1572,34 @@ function colorSchemeOf(prelude: string): "dark" | "light" | null {
   return m[1]?.toLowerCase() as "dark" | "light";
 }
 
+/** `(prefers-contrast: more|less)`, whitespace- and case-insensitive. */
+const CONTRAST_FEATURE = /\(\s*prefers-contrast\s*:\s*(more|less)\s*\)/i;
+
+/**
+ * The theme name (`contrast-more` / `contrast-less`) an at-rule prelude
+ * conditions a palette on through `prefers-contrast`, or `null` when it does
+ * not condition on exactly one such feature. The rule is
+ * {@link colorSchemeOf}'s, unchanged: no comma list, no second feature (so
+ * `… and (min-width: 40rem)` stays folded into the base), only the
+ * `screen`/`all`/`only` media types. `(prefers-contrast: no-preference)` and
+ * `custom` name no alternate palette and keep the unconditional reading, and
+ * `forced-colors` is a separate decision this reader does not make. The two
+ * families never combine: a compound `(prefers-color-scheme: dark) and
+ * (prefers-contrast: more)` has two features and is the documented not-taken
+ * case.
+ */
+function contrastOf(prelude: string): "contrast-more" | "contrast-less" | null {
+  if (!/^@media\b/i.test(prelude)) return null;
+  if (findTopLevel(prelude, /^,/) !== -1) return null;
+  const groups = prelude.match(/\([^()]*\)/g) ?? [];
+  if (groups.length !== 1) return null;
+  const feature = groups[0] as string;
+  const m = feature.match(CONTRAST_FEATURE);
+  if (!m) return null;
+  if (!MEDIA_SCHEME_PRELUDE.test(prelude.replace(feature, " "))) return null;
+  return m[1]?.toLowerCase() === "more" ? "contrast-more" : "contrast-less";
+}
+
 /**
  * Parse a stylesheet into its custom-property-declaring scopes.
  *
@@ -1602,7 +1644,7 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
     from: number,
     to: number,
     parent: string | null,
-    scheme: "dark" | "light" | null,
+    scheme: PaletteCondition | null,
     topLevel = false,
     inScope = false,
   ): void => {
@@ -1670,7 +1712,15 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
             // the one at-rule whose condition selects a palette, so the value
             // it names is carried onto the root scopes below and inherited by
             // everything nested inside, the nearest condition winning.
-            const ownScheme = colorSchemeOf(rawSelector);
+            const ownCondition = colorSchemeOf(rawSelector) ?? contrastOf(rawSelector);
+            // A colour-scheme query inside a contrast one (or the reverse) is
+            // a compound condition, which is not modelled: neither value names
+            // the palette, so the block keeps the unconditional reading.
+            const ownScheme =
+              ownCondition !== null && scheme !== null && ownCondition.startsWith("contrast") !== scheme.startsWith("contrast")
+                ? null
+                : ownCondition;
+            const crossFamily = ownScheme === null && ownCondition !== null;
             // `@scope (<root>)` is the one nesting at-rule that names a
             // SUBJECT: inside it `:scope` and `&` denote the root, and
             // declarations written directly in its body are declarations on
@@ -1685,7 +1735,7 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
               bodyStart,
               i,
               effParent,
-              ownScheme ?? scheme,
+              crossFamily ? null : (ownScheme ?? scheme),
               false,
               scopeRoot !== null ? true : inScope,
             );
@@ -1699,7 +1749,7 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
               const conditional = readDeclarations(body, bodyStart, lines);
               // An `@scope` carries the colour-scheme condition it sits in; a
               // condition at-rule carries its own.
-              const declScheme = scopeRoot !== null ? scheme : ownScheme;
+              const declScheme = scopeRoot !== null ? scheme : crossFamily ? null : ownScheme;
               const parentMatches = classifySelectors(effParent, recognition, declScheme);
               references.push(
                 ...readReferences(
