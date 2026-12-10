@@ -473,6 +473,15 @@ interface Recognition {
 }
 
 /**
+ * The CSS attribute-selector ASCII case-sensitivity flag (`[a=v i]`, `[a=v s]`)
+ * after the value of an `=` match: whitespace-separated after an unquoted
+ * value, optionally adjacent to a closing quote (`[a="v"i]`). Matched, never
+ * captured, so the theme NAME stays the bare value. The other operators
+ * (`|=`, `~=`, `^=`, `$=`, `*=`) are deliberately not modelled.
+ */
+const ATTRIBUTE_CASE_FLAG = `(?:(?<=["'])\\s*[iIsS]|\\s+[iIsS])?`;
+
+/**
  * The attribute selector that names a theme by its VALUE. Two built-in
  * attribute names: `data-theme` (the common convention) and `data-bs-theme`
  * (Bootstrap 5.3 colour modes), plus any name a caller configured
@@ -484,7 +493,7 @@ interface Recognition {
  */
 function attributeThemePattern(configured: readonly string[]): RegExp {
   const names = ["data-(?:bs-)?theme", ...configured.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))];
-  return new RegExp(`\\[\\s*(?:${names.join("|")})\\s*=\\s*["']?([^"'\\]]+)["']?\\s*\\]`);
+  return new RegExp(`\\[\\s*(?:${names.join("|")})\\s*=\\s*["']?([^"'\\]]+?)["']?${ATTRIBUTE_CASE_FLAG}\\s*\\]`);
 }
 
 /**
@@ -980,7 +989,9 @@ function attributeThemeSubject(selector: string): string | null {
   const rest = blankStrings(stripFunctionalArgs(grouped));
   const attributes = rest.match(/\[[^\]]*\]/g) ?? [];
   if (attributes.length !== 1) return null;
-  const m = (attributes[0] as string).match(/^\[\s*([\w-]+)\s*=\s*["']?[^"'\]]+["']?\s*\]$/);
+  const m = (attributes[0] as string).match(
+    new RegExp(`^\\[\\s*([\\w-]+)\\s*=\\s*["']?[^"'\\]]+?["']?${ATTRIBUTE_CASE_FLAG}\\s*\\]$`),
+  );
   if (!m) return null;
   const remainder = rest.replace(attributes[0] as string, "").replace(/::?[\w-]+/g, "");
   return /^(?:[hH][tT][mM][lL]|[bB][oO][dD][yY])?$/.test(remainder) ? (m[1] as string) : null;

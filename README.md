@@ -257,6 +257,11 @@ condition-aware tables, which this package does not pretend to have. That includ
 `(prefers-color-scheme: dark) and (prefers-contrast: more)`, and a colour-scheme query nested inside a
 contrast one (or the reverse).
 
+Likewise not taken: the attribute operators other than `=` — `|=`, `~=`, `^=`, `$=`, `*=` — whose
+substring and list matches select a *set* of values, not one theme. `[data-theme|=dark]` and the like keep
+today's reading (not a theme); the `=` operator's optional `i`/`s` flag is read (see "Naming your attribute
+themes").
+
 **`@scope`.** Inside `@scope (<root>) { … }` the selectors `:scope` and `&` denote the root, and declarations
 written directly in the body are declarations on it. themeguard reads the root where a parent rule would stand, so
 `@scope (.dark) { :scope { … } }` is the same palette as `.dark { … }`, `@scope ([data-theme=dark])` as
@@ -1043,6 +1048,13 @@ component). The built-in names need no entry, and naming an attribute the sheet 
 nothing. Validation is the house discipline: the key must be an array and every element a bare attribute
 name — anything else exits `2` naming the element (`element 1 of "themeAttributes": must be an attribute
 name …`).
+
+The CSS ASCII case-sensitivity flag after the value is read too, for the `=` operator: `[data-theme="dark" i]`,
+`[data-theme=dark i]` and `[data-theme="dark" s]` are the theme `dark` — the flag never enters the theme name —
+so a flagged and an unflagged block land in one `dark` table (last declaration in source order wins), a flagged
+`:root[data-theme="dark" i]` is the dark theme and not the base, and the unnamed-attribute refusal below covers the
+flagged spelling of an unconfigured attribute at the same bar. An unknown token after a quoted value
+(`[data-theme="dark" x]`) is not a theme, as before.
 
 The loader's refusal mirrors the class one: a stylesheet that DECLARES a palette variant under an
 attribute nothing names — a `:root[attr=v]` block restating at least half of the base palette's tokens, or
