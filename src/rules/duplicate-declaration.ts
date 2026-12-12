@@ -35,7 +35,7 @@
  * prelude can.
  *
  * ── What a duplicate is NOT ────────────────────────────────────────────────
- * Not cross-scope. `:root { --accent: red }` beside
+ * Not cross-scope (bar the one arm below). `:root { --accent: red }` beside
  * `[data-theme="dark"] { --accent: blue }` is the theme system working —
  * inheritance and override, the tool's whole subject. Only declarations
  * within ONE scope object are judged, so a legitimate override never fires.
@@ -59,6 +59,26 @@
  * judgeable from the source itself — so this rule skips the scope kind and
  * never the names: an alias-shape name declared twice with differing values
  * in a judged scope is a genuine finding.
+ *
+ * ── The one cross-scope arm: one palette, two spellings ────────────────────
+ * The exception to "not cross-scope" is a theme the author stated TWICE in two
+ * DIFFERENT conditions — `@media (prefers-color-scheme: dark) { :root … }`
+ * (live for OS-dark visitors) and `[data-theme="dark"]` / `.dark` (live when
+ * the attribute or class is set). The resolver merges both into ONE `dark`
+ * table, last declaration in document order winning, which is right for two
+ * blocks of the SAME condition and wrong here: neither copy overrides the
+ * other, both are live in different browser states, and the audit reads only
+ * the later one — so its verdict flips with source order and the earlier
+ * copy's disagreement is invisible. This arm compares the two spellings
+ * directly (colour-scheme media scope against named class/attribute scope of
+ * the same theme name, `dark` and `light`), reports each token name BOTH
+ * declare with differing values (same predicate as above: canonical colour,
+ * else raw text), and names both sites plus the one the audit read. Names
+ * declared in only one spelling are not compared; two blocks of one spelling
+ * keep their cascade reading. It adds a finding and changes no resolved
+ * table. Like every finding of this rule it carries `theme: null` (the
+ * stance `THEMELESS_RULES` declares); the shared theme name is
+ * `evidence.theme` and is in the message.
  *
  * ── Which sites the message names ─────────────────────────────────────────
  * The winner is the LAST declaration — what the cascade keeps. The shadowed
@@ -94,6 +114,7 @@
  */
 
 import { parseColor, parseHslTriple, toCss } from "../color.js";
+import type { Declaration } from "../parse.js";
 import type { ResolvedStylesheet } from "../resolve.js";
 import type { Finding } from "./finding.js";
 import { siteFromPosition, siteString } from "./finding.js";
@@ -127,6 +148,113 @@ function valueKey(value: string): string {
   if (c !== null) return toCss(c);
   const t = parseHslTriple(value);
   return t === null ? value : `triple:${toCss(t)}`;
+}
+
+/** One scope's effective (last) declaration of a name, with its document position. */
+interface SpellingSite extends Site {
+  readonly index: number;
+  readonly spelling: "media" | "selector";
+}
+
+/**
+ * The cross-spelling arm: per shared theme name (`dark` / `light`), the token
+ * names a colour-scheme media scope and a named class/attribute scope both
+ * declare with differing values. One finding per (theme, name).
+ */
+function crossSpellingFindings(resolved: ResolvedStylesheet): Finding[] {
+  const scopes = resolved.stylesheet.scopes;
+  // theme -> name -> effective declaration of each contributing scope.
+  const byTheme = new Map<string, Map<string, SpellingSite[]>>();
+  scopes.forEach((scope, index) => {
+    let theme: string | null = null;
+    let spelling: "media" | "selector";
+    if (scope.kind === "root" && scope.colorScheme !== undefined) {
+      if (scope.colorScheme !== "dark" && scope.colorScheme !== "light") return;
+      theme = scope.colorScheme;
+      spelling = "media";
+    } else if (scope.kind === "theme" && scope.theme !== null) {
+      theme = scope.theme;
+      spelling = "selector";
+    } else {
+      return;
+    }
+    const names = byTheme.get(theme) ?? new Map<string, SpellingSite[]>();
+    byTheme.set(theme, names);
+    // A scope's effective value is its LAST declaration; repeats inside the
+    // scope are the within-scope arm's business.
+    const last = new Map<string, Declaration>();
+    for (const d of scope.declarations) last.set(d.name, d);
+    for (const [name, d] of last) {
+      const list = names.get(name) ?? [];
+      list.push({
+        selector: scope.selector,
+        line: d.line,
+        value: d.value,
+        ...(scope.origin !== undefined ? { origin: scope.origin } : {}),
+        index,
+        spelling,
+      });
+      names.set(name, list);
+    }
+  });
+
+  const findings: Finding[] = [];
+  const emitted = new Set<string>();
+  for (const [theme, names] of byTheme) {
+    for (const [name, all] of names) {
+      const entries = [...all].sort((a, b) => a.index - b.index);
+      // The audit reads the document-order winner: the resolver's last-wins.
+      const read = entries[entries.length - 1] as SpellingSite;
+      // The latest differing cross-spelling pair, anchored as late as possible.
+      let pair: [SpellingSite, SpellingSite] | null = null;
+      for (let i = entries.length - 1; i >= 0 && pair === null; i--) {
+        const later = entries[i] as SpellingSite;
+        for (let j = i - 1; j >= 0; j--) {
+          const earlier = entries[j] as SpellingSite;
+          if (
+            earlier.spelling !== later.spelling &&
+            valueKey(earlier.value) !== valueKey(later.value)
+          ) {
+            pair = [earlier, later];
+            break;
+          }
+        }
+      }
+      if (pair === null) continue;
+      const [first, second] = pair;
+      // Selector-list halves of one block repeat the same lines: dedupe.
+      const key =
+        `${theme}\u0000${name}\u0000${first.origin ?? ""}\u0000${first.line}` +
+        `\u0000${second.origin ?? ""}\u0000${second.line}`;
+      if (emitted.has(key)) continue;
+      emitted.add(key);
+
+      const describe = (s: SpellingSite) =>
+        `${s.value} at ${siteString(s)}`;
+      const readsPair = read === first || read === second;
+      findings.push({
+        rule: "duplicate-declaration",
+        theme: null,
+        tokens: [name],
+        message:
+          `${name} is declared with differing values in two spellings of the "${theme}" ` +
+          `palette — ${describe(first)} (${first.spelling === "media" ? "colour-scheme media" : "named selector"}) ` +
+          `and ${describe(second)} (${second.spelling === "media" ? "colour-scheme media" : "named selector"}) — ` +
+          `both are live in different browser states, but the audit read only ` +
+          `${readsPair ? `the later, ${describe(read)}` : describe(read)}; the other copy is never audited.`,
+        sites: [first, second].map((s) => siteFromPosition(name, s)),
+        evidence: {
+          theme,
+          declaredIn: [first, second].map(siteString),
+          values: [first.value, second.value],
+          spellings: [first.spelling, second.spelling],
+          readSite: siteString(read),
+          readValue: read.value,
+        },
+      });
+    }
+  }
+  return findings;
 }
 
 export function duplicateDeclarationRule(
@@ -205,6 +333,8 @@ export function duplicateDeclarationRule(
       });
     }
   }
+
+  findings.push(...crossSpellingFindings(resolved));
 
   // Deterministic reading order: by name, then scope order (stable sort).
   return findings.sort((a, b) =>
