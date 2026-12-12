@@ -41,7 +41,7 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
-import { CONFIG_FILENAME, ConfigError, readConfigDocument } from "./config.js";
+import { configInDir, readConfigDocument } from "./config.js";
 import { parseStylesheet } from "./parse.js";
 import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
 
@@ -94,27 +94,12 @@ export interface Discovery {
  * The `exclude` elements the config file at `configPath` names, resolved
  * against that config's own directory (the base `consumers` and
  * `suppress[].file` use). `[]` when it has no `exclude` key. A malformed
- * config throws {@link ConfigError}.
+ * config throws a `ConfigError`.
  */
 export function excludePathsOf(configPath: string): ExcludePath[] {
   const elements = readConfigDocument(configPath)?.exclude ?? [];
   const base = dirname(configPath);
   return elements.map((label) => ({ label, path: resolve(base, label), config: configPath }));
-}
-
-/** The `themeguard.config.json` inside `dir` itself, or null; a stat failure other than absence throws. */
-function configIn(dir: string): string | null {
-  const candidate = join(dir, CONFIG_FILENAME);
-  try {
-    statSync(candidate);
-  } catch (error) {
-    if ((error as { code?: string }).code === "ENOENT") return null;
-    throw new ConfigError(
-      candidate,
-      `could not be read — ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-  return candidate;
 }
 
 /** Whether `path` is a directory (following symlinks, as `readFileSync` would). */
@@ -164,7 +149,7 @@ export function discoverCss(dir: string, exclude: readonly ExcludePath[] = []): 
         // A config in a subdirectory names its own elements for that subtree.
         // Inside an already-excluded subtree nothing is an entry, so its
         // configs are not consulted.
-        const nestedConfig = dirBy === undefined ? configIn(path) : null;
+        const nestedConfig = dirBy === undefined ? configInDir(path) : null;
         if (nestedConfig !== null) {
           const own = excludePathsOf(nestedConfig);
           nested.push(...own);
