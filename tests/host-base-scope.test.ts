@@ -12,7 +12,8 @@ import { summariseFindings } from "./audit-summary.js";
  *
  * A bare `:host` (whole prelude, case-folded) is the base at rank 1, below every
  * `:root` spelling; `:host(<compound>)` is read through its argument, because the
- * argument of `:host()` is the host element's own compound. `:host-context()`,
+ * argument of `:host()` is the host element's own compound. `:host-context(<compound>)`
+ * is read through its argument as the same theme (see host-context-theme.test.ts);
  * `::slotted()`, `:host .child` and `:host(.a) .b` keep their `other` reading.
  */
 
@@ -34,8 +35,12 @@ describe("scope kind and theme of the :host spellings", () => {
     [':host([data-bs-theme="dark"])', ["theme/dark"]],
     [":host(.dark), .dark", ["theme/dark"]],
     // unchanged readings
-    [":host-context(.dark)", ["other/-"]],
-    [':host-context([data-theme="winter"])', ["other/-"]],
+    // `:host-context(<compound>)` is read through its argument, as `:host()` is
+    [":host-context(.dark)", ["theme/dark"]],
+    [':host-context([data-theme="winter"])', ["theme/winter"]],
+    [":host-context(html)", ["other/-"]],
+    [":host-context(:root)", ["other/-"]],
+    [":host-context(.card)", ["other/-"]],
     ["::slotted(.dark)", ["other/-"]],
     [":host .child", ["other/-"]],
     [":host(.dark) .child", ["other/-"]],
