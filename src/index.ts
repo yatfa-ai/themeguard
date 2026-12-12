@@ -52,6 +52,7 @@ export {
   matchesEntryIdentity,
   siteLineCovers,
   type AuditReport,
+  type ConsumersReport,
   type AuditOptions,
   type CrossFileAim,
   type ThemelessAim,
@@ -66,6 +67,7 @@ export {
 } from "./audit.js";
 
 export type { SuppressionEntry, ConfigDocument } from "./config.js";
+export { readConsumers, consumerNames, type ConsumerSource } from "./consumers.js";
 
 export {
   sortFindings,
