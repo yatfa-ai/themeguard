@@ -1091,6 +1091,14 @@ themeguard.config.json: {"themeAttributes": ["data-md-color-scheme"]}`, whatever
 reads. A sheet whose attribute blocks are components below that bar (`[data-size=lg] { --pad: 2rem; }`)
 never refuses. When both an attribute and a class palette are unnamed, one refusal names both keys.
 
+The refusal also covers a palette written under SEVERAL unnamed attributes — Primer's
+`[data-color-mode="dark"][data-dark-theme="dark"]` (and its `auto` form inside `prefers-color-scheme`),
+`:root[data-color-mode=dark][data-dark-theme=dark]` included — at the same bar, and the message names every
+unrecognised attribute: `{"themeAttributes": ["data-color-mode", "data-dark-theme"]}`. A compound where one
+name IS recognised (`[data-theme="dark"][data-contrast="high"]`, `[data-bs-theme=dark][data-x=y]`), or one
+configured under `themeAttributes`, is read as that theme as before; component overrides
+(`[data-size=lg][data-density=compact] { --pad: 2rem; }`) never refuse.
+
 ### Consumers outside the stylesheet — `consumers`
 
 `dead-token` reads the `var()` uses in the stylesheet (and its `@import` closure). In the shadcn/ui + Tailwind v3
