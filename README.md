@@ -236,7 +236,9 @@ A class-based theme is a theme too. `.dark` or `.light` on a bare, `html`, `body
 `darkMode: "class"` and shadcn write it — resolves as the `dark` / `light` theme, the same names the
 media query and `[data-theme="dark"]` use, so all the spellings land in one table (last declaration in
 source order winning). `:root.dark` is the dark scope, not the base: it no longer overwrites the light
-palette. The boundary is exactly those two class names on those subjects: `.dark .card { … }` (a
+palette. The zero-specificity grouping spellings of the same scope — `:root:is(.dark)`, `:root:where([data-theme="dark"])`,
+`:where(:root)[data-theme="dark"]`, `:is(:root, html)[data-theme="dark"]` — are the dark scope only too; a
+grouping with no theme witness (`:root:is(.sidebar-open)`) keeps its reading. The boundary is exactly those two class names on those subjects: `.dark .card { … }` (a
 descendant — its subject is `.card`), `:root:not(.dark)` (a negation, still the base scope),
 `:root:hover`, a second class (`.dark.card`) and another element (`div.dark`) are not themes and keep
 their current reading. Any OTHER class name — `.theme-dark`, `.high-contrast` — is not a theme by
