@@ -323,9 +323,9 @@ describe("parseConfigDocument — the themes key validates with the house discip
     ]);
   });
 
-  it("an unknown key still refuses, naming all four keys it knows", () => {
+  it("an unknown key still refuses, naming all five keys it knows", () => {
     expect(() => parseConfigDocument('{"theme": ["dark"]}', "mem/config.json")).toThrowError(
-      /unknown key "theme" — expected "suppress", "suppress-rule", "themes" or "themeAttributes"/,
+      /unknown key "theme" — expected "suppress", "suppress-rule", "themes", "themeAttributes" or "consumers"/,
     );
   });
 });

@@ -124,7 +124,10 @@ Tailwind v4's two `@theme` forms are different things and are read differently:
   family-consistency and coverage all read it. It sits at the lowest cascade rank, below `:where(html)`: Tailwind emits
   `@theme` variables into `@layer theme`, and any unlayered `:root` / `html` / `.dark` override beats a layered
   declaration whatever its specificity. Later `@theme` blocks override earlier ones. Its names are exempt from
-  `dead-token` only — their consumers are generated utilities (`bg-brand-500`) that a source read cannot see.
+  `dead-token` only — their consumers are generated utilities (`bg-brand-500`) that a source read cannot see. (The Tailwind v3 /
+  shadcn/ui layout is the other case: `globals.css` declares every token and only `@apply`s utilities, while the
+  real consumers are `hsl(var(--background))` strings in `tailwind.config.js` — name that file under
+  [`consumers`](#consumers-outside-the-stylesheet--consumers) and its `var()` uses count.)
 - **`@theme inline { … }`** (including `inline reference`) is the alias namespace: each entry is a `var()` pointer at a palette
   declared elsewhere. It counts as a use of what it points at and is never judged as a palette of its own.
 
@@ -1064,6 +1067,38 @@ themeguard.config.json: {"themeAttributes": ["data-md-color-scheme"]}`, whatever
 reads. A sheet whose attribute blocks are components below that bar (`[data-size=lg] { --pad: 2rem; }`)
 never refuses. When both an attribute and a class palette are unnamed, one refusal names both keys.
 
+### Consumers outside the stylesheet — `consumers`
+
+`dead-token` reads the `var()` uses in the stylesheet (and its `@import` closure). In the shadcn/ui + Tailwind v3
+layout that is not where the tokens are consumed: `globals.css` declares every token and only `@apply`s utilities,
+and the real uses are `hsl(var(--background))` strings in `tailwind.config.js` — so every token reads as dead.
+Name the files that use them:
+
+```json
+{
+  "consumers": ["tailwind.config.js", "src/components"]
+}
+```
+
+Each entry is a file or a directory, relative to the config's directory (the base `suppress[].file` uses);
+literal paths only, no globs, and nothing is auto-discovered — you name the files. A file is read as TEXT: no
+JS/TS parser, no AST, no evaluation of the Tailwind config. Every `var(--name` in it (whitespace after the
+paren allowed; a name inside a `var()` fallback counts too) is a use of `--name`. Only that shape counts — a bare
+`"--background"` string, a `/* --card */` comment or a `--muted:` declaration in a consumer credits nothing. A
+directory is walked with the stylesheet discovery's rules (`node_modules`, dot-directories and symlinked
+directories skipped) over `.js .cjs .mjs .ts .tsx .jsx .html .htm .vue .svelte .astro .json`.
+
+The uses feed `dead-token` and no other rule: a consumer naming `--typo` changes no `unresolved-reference`,
+`theme-partial-token` or `cycle-reference` count, and a declared token no consumer names is still reported dead.
+Validation is the house discipline — a non-array, a non-string or blank element, a path that does not exist
+and a file that cannot be read each exit `2` naming the element (`element 1 of "consumers": "missing.js" does
+not exist …`), with no report printed.
+
+The report gains a `consumers` section after `coverage` — each file read (sorted), how many distinct `--names`
+it uses and how many declared tokens it credited — and `--json` an additive `consumers` key
+(`{files: [{path, names, credited}], names, credited, creditedTokens}`), last in the object. Without the key
+neither exists, and the report and exit code are byte-identical to before.
+
 ### Marking it at the site — `/* themeguard-ignore … */`
 
 The config records a judgement *next to* the stylesheet; a directive records it *in* the stylesheet, on
@@ -1433,7 +1468,8 @@ facts and passes no judgement, the upper one judges those facts and nothing else
 | `src/resolve.ts` | What each property resolves to **per theme**, following `var()` chains — through embedded primary-position references (`1px solid var(--c)`) as well as whole-value ones, re-marking a walk that stopped at a compound value `cycle` when the value it stopped at references a loop MEMBER in that theme's view — iterated to a fixed point, so a dependent several hops out is reached too — and minting, names-only, the loops no walk closes (an all-compound loop never completes a circuit from any seed), so their members carry the same fact and rule 6 judges them beside every other loop. Whole-value `color-mix()` and `light-dark()` evaluate to the colour the theme view paints; a base palette written in `light-dark()` with no declared dark theme gains the implicit `dark` view (`implicitThemes`). Theme absence, translucency, unresolved references and cycles are each represented explicitly — none of them is an error and none is guessed at. |
 | `src/color.ts` | Colour parsing (hex 3/4/6/8, `rgb()`/`rgba()`, `hsl()`/`hsla()`, `oklch()`, `oklab()`, `lab()`, `lch()`, `hwb()`, `color(srgb …)`, bare HSL channel triples on token values, named colours and `transparent`, alpha throughout; non-sRGB forms clip per channel, no gamut mapping; `color-mix(in srgb | srgb-linear | oklab, …)` of readable operands, premultiplied), WCAG relative luminance, CIE L\*, contrast ratio, source-over compositing. |
 | `src/audit.ts` | `audit(resolved)` — the nine rules in one pass, returning findings tagged `collision`, `dead-token`, `scale-collapse`, `family-consistency`, `unresolved-reference`, `cycle-reference`, `duplicate-declaration`, `unresolved-import` or `theme-partial-token`, plus the per-theme coverage inventory. Passing `suppressions` moves caller-declared findings out of `findings` and the counts into a `suppressed` leg, and the entries that matched nothing onto `unmatchedSuppressions`. Passing `disabledRules` moves a whole rule's output out of the report's live legs — findings off `findings` and the counts onto `suppressedDisabled`, and (for `scale-collapse`, the one rule with a second channel) skipped pairs off `skipped` onto `skippedDisabled` — the project-level policy face, checked before the per-entry match, so an entry naming a disabled rule stays unmatched and the report can say why. Also publishes the suppression matcher's own halves — `matchesEntryIdentity`, `findingSiteCoordinates`, `findingLinesIn`, `siteLineCovers`, `closureOrigins` — and the two reads over a FINISHED report that diagnose an unmatched judgement without suppressing anything: `crossFileAims`, which says which site-scoped judgement would govern a live finding one `@import` edge away, and `themelessAims`, which says which `theme`-scoped judgement names a rule that reports no theme at all. |
-| `src/config.ts` | `themeguard.config.json` — optional, discovered at or above the stylesheet (nearest ancestor wins; a config beside the stylesheet is the first hop). Parses and validates the `suppress` entries (strictly: an unhonourable config is an error naming the entry, never a silent skip) and the `suppress-rule` policy — an array of rule ids to turn off whole, validated against the same rule-id list the entries' `rule` field names, an unknown id an error naming the element — into the structured declarations `audit()` filters a finished report by. |
+| `src/config.ts` | `themeguard.config.json` — optional, discovered at or above the stylesheet (nearest ancestor wins; a config beside the stylesheet is the first hop). Parses and validates the `suppress` entries (strictly: an unhonourable config is an error naming the entry, never a silent skip) and the `suppress-rule` policy — an array of rule ids to turn off whole, validated against the same rule-id list the entries' `rule` field names, an unknown id an error naming the element — into the structured declarations `audit()` filters a finished report by. Also validates the shape of the `consumers` key. |
+| `src/consumers.ts` | `readConsumers` — reads the files the config's `consumers` key names (files, or directories walked like stylesheet discovery) as text and returns the distinct `var(--name` names each uses, which `audit()` counts as uses for `dead-token` only; a missing or unreadable path is a `ConfigError` naming the element. |
 | `src/rules/` | One module per question. Each docstring carries its judgement heuristics and, more usefully, what it deliberately does **not** report. `rules/coverage.ts` also carries the coverage inventory itself (its population includes `@property` registrations) — the facts rule 4 is measured over, printed by the CLI as an informational section and never an exit code. `rules/finding.ts` carries the shared citation the clauses are built from — `citeSite` for one site and `citeSiteList` for a list, which `positionClause` is now the `Declared at …` frame around, so a sibling clause needing the same file-aware spelling reads it rather than re-deriving it. It also declares `THEMELESS_RULES` — the five rules that report `theme: null` by construction, the stance the unmatched section's dead-theme-scope diagnosis reads rather than inferring from one run's findings. |
 | `src/cli.ts` | The command. I/O and presentation over `audit()` — no rule, no heuristic and no judgement of its own. Two renderers over the same report: the default prose, and `--json`'s NDJSON projection, which serializes the report verbatim for a pipeline caller. |
 
@@ -1452,7 +1488,7 @@ the calibration fixture:
 | Rule | Raw candidates | Reported | What the filtering removes |
 |---|---|---|---|
 | `collision` | 41 value groups (dark) | 11 across both themes | A token beside its own `@theme inline` alias; two names another theme *re-declares* equal in its own right; two members of one family (`--app-warning` / `--app-warning-border` is deliberate, and the fixture says so) — except a surface and its own **foreground role**, which is always reported (text painted in its own surface colour): `X` / `X-foreground`, `-fg`, `-text`, `-ink`, `-label`, `-contrast`, `<head>-<rest>` / `<head>-on-<rest>` and `X` / `on-X`, both names declared, equal in one theme. That pair bypasses the family and lockstep filters (restating the equality in another theme does not make it intended); the alias filter still applies. |
-| `dead-token` | 66 unreferenced names | 2 | The 64 `@theme inline` aliases, whose consumers are the utility classes Tailwind generates *from* them and so are unreachable to a source read by construction. Names declared in a plain `@theme { … }` block are exempt on the same ground (the fixture has none) — and from this rule only; every other rule judges them like `:root` tokens. |
+| `dead-token` | 66 unreferenced names | 2 | The 64 `@theme inline` aliases, whose consumers are the utility classes Tailwind generates *from* them and so are unreachable to a source read by construction. (A Tailwind v3 / shadcn sheet whose only consumers are `hsl(var(--x))` strings in `tailwind.config.js` is credited through the config's `consumers` key, not filtered here.) Names declared in a plain `@theme { … }` block are exempt on the same ground (the fixture has none) — and from this rule only; every other rule judges them like `:root` tokens. |
 | `scale-collapse` | — | 2 | Pairing is derived from the author's names — **declared interaction states** (`X` / `X-hover`) and the adjacent members of a closed **text-tier ramp** (`--text-muted` → `--text-subtle` → `--text-faint`, `--text-secondary` → `--text-tertiary` → `--text-quaternary`, text heads only) — not by sorting a family by lightness: that alternative returns 29 findings, including all four twins the fixture documents as deliberate. The fixture declares `--app-text-secondary` and `--app-text-muted` (different chains) and no other tier word, so the text-tier class adds no pair and no finding here: the count stays 2. `--gray-100…900` ladders and non-text heads stay unpaired. |
 | `family-consistency` | 22 inherited base tokens (winter) | 7 | A finding needs the theme's OWN declarations as evidence: at least one sibling sharing the token's declared family head must be overridden. That drops the other 15 — the 14 wholly-inherited tokens (focus-ring geometry, control heights, topbar height, sidebar widths, radii, transitions, font — a theme inheriting a family whole is a legitimate answer, so no finding and no invented intent) and `--app-solid-label`, whose family head `--app-solid` is never declared, so its prefix neighbours belong to a different family and there is nothing to cite. |
 | `unresolved-reference` | 214 `var()` uses naming 72 distinct names | 0 | Nothing to filter on this fixture — all 72 distinct used names are declared somewhere, and the `@theme inline` declarations count as declaring, so the alias namespace is a lookup hit, not a judged population. The rule's four populations (a typo'd use, a dangling fallback, a broken declaration chain, a dangling alias chain) simply do not occur here; the tests pin them on hostile sheets, and pin this 0 as a preservation check. `@property` registrations are read: a name registered with an `initial-value` always resolves, so it counts as declared (and a `var()` chain reaching it resolves to that value, in every theme) — the fixture has none, so this changes nothing here. A registration needs a `syntax`, a non-`*` syntax needs an `initial-value`, and a `syntax: "*"` registration with no initial value is guaranteed-invalid, so that name is still reported. Registrations also enter the `coverage` and `unread-colors` inventories (the fixture has none, so its sections are byte-identical). Not modelled: whether the initial value parses against the syntax. |

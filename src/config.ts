@@ -100,6 +100,18 @@
  * `data-theme`/`data-bs-theme` accept. Validation, the never-invents rule, the
  * absent-key byte-identity and the loader's exit-2 refusal all mirror
  * `themes`.
+ *
+ * ── The consumer axis: `consumers` ───────────────────────────────────────
+ * Files outside the stylesheet that USE its tokens — the shadcn/Tailwind v3
+ * layout, where `globals.css` declares everything and `tailwind.config.js`
+ * reads it through `hsl(var(--background))` — are invisible to `dead-token`,
+ * which reads the stylesheet's own `var()` uses. `"consumers":
+ * ["tailwind.config.js"]` names them (files or directories, relative to the
+ * config's directory); each is read as text and every `var(--name` in it counts
+ * as a use for `dead-token` and for no other rule. See {@link readConsumers}.
+ * Validation is the same strict discipline: a non-array, a non-string or blank
+ * element, and (at read time) a missing or unreadable path are errors naming
+ * the element. An absent key is byte-identical to the config without it.
  */
 
 import { readFileSync, statSync } from "node:fs";
@@ -282,6 +294,16 @@ export interface ConfigDocument {
    * changes nothing: the key adds recognition, it never mints a theme.
    */
   readonly themeAttributes: readonly string[];
+  /**
+   * The `consumers` key — files or directories (relative to this config's
+   * directory) outside the stylesheet whose `var(--name` uses count as uses
+   * for `dead-token` alone. `undefined` when the key is absent, which is what
+   * keeps every report byte-identical to before the key existed; an empty
+   * array is a present key naming nothing. Only the SHAPE is validated here
+   * (the parse is pure); the paths are read by {@link readConsumers}, which
+   * refuses a missing or unreadable one by name.
+   */
+  readonly consumers?: readonly string[];
 }
 
 /**
@@ -371,12 +393,12 @@ export function parseConfigDocument(raw: string, path: string): ConfigDocument {
     throw new ConfigError(path, `expected a JSON object with a "suppress" key`);
   }
 
-  const allowed = ["suppress", "suppress-rule", "themes", "themeAttributes"];
+  const allowed = ["suppress", "suppress-rule", "themes", "themeAttributes", "consumers"];
   for (const key of Object.keys(parsed)) {
     if (!allowed.includes(key)) {
       throw new ConfigError(
         path,
-        `unknown key "${key}" — expected "suppress", "suppress-rule", "themes" or "themeAttributes". A key this package does not know would otherwise do nothing, silently.`,
+        `unknown key "${key}" — expected "suppress", "suppress-rule", "themes", "themeAttributes" or "consumers". A key this package does not know would otherwise do nothing, silently.`,
       );
     }
   }
@@ -394,7 +416,16 @@ export function parseConfigDocument(raw: string, path: string): ConfigDocument {
       ? []
       : parseThemeAttributeNames(parsed["themeAttributes"], path);
 
-  return { suppress, disabledRules, themes, themeAttributes };
+  const consumers =
+    parsed["consumers"] === undefined ? undefined : parseConsumers(parsed["consumers"], path);
+
+  return {
+    suppress,
+    disabledRules,
+    themes,
+    themeAttributes,
+    ...(consumers !== undefined ? { consumers } : {}),
+  };
 }
 
 /**
@@ -502,6 +533,26 @@ function parseThemeAttributeNames(value: unknown, path: string): readonly string
       throw new ConfigError(
         path,
         `element ${index + 1} of "themeAttributes": must be an attribute name — the bare name whose value names the theme, like "data-md-color-scheme", not a selector — got ${JSON.stringify(
+          element ?? null,
+        )}`,
+      );
+    }
+    return element;
+  });
+}
+
+/**
+ * `consumers`: the array-shape gate and a per-element check that each is a
+ * non-blank string. Whether the path EXISTS is not decided here — this parse
+ * is pure — but by {@link readConsumers}, which the CLI runs before any report
+ * prints and which names the element on a miss.
+ */
+function parseConsumers(value: unknown, path: string): readonly string[] {
+  return mapArrayKey(value, path, "consumers", "file or directory paths", (element, index) => {
+    if (typeof element !== "string" || element.trim() === "") {
+      throw new ConfigError(
+        path,
+        `element ${index + 1} of "consumers": must be a non-blank path to a file or directory, relative to this config's directory, got ${JSON.stringify(
           element ?? null,
         )}`,
       );

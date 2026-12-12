@@ -174,11 +174,11 @@ describe("parseConfigDocument — the policy key validates with suppress's own d
     ).toThrowError(/"suppress-rule" must be an array of rule ids, got "dead-token"/);
   });
 
-  it("an unknown top-level key still refuses, now naming all four keys it knows", () => {
+  it("an unknown top-level key still refuses, now naming all five keys it knows", () => {
     expect(() =>
       parseConfigDocument('{"rules": ["dead-token"]}', "mem/config.json"),
     ).toThrowError(
-      /unknown key "rules" — expected "suppress", "suppress-rule", "themes" or "themeAttributes"/,
+      /unknown key "rules" — expected "suppress", "suppress-rule", "themes", "themeAttributes" or "consumers"/,
     );
   });
 

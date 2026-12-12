@@ -70,7 +70,8 @@ import {
   type ThemeCoverage,
 } from "./rules/coverage.js";
 import { unreadColorsReport, type UnreadColor } from "./rules/unread-colors.js";
-import { deadTokenRule } from "./rules/dead-token.js";
+import { deadTokenAnalysis } from "./rules/dead-token.js";
+import type { ConsumerSource } from "./consumers.js";
 import { cycleReferenceRule } from "./rules/cycle-reference.js";
 import { duplicateDeclarationRule } from "./rules/duplicate-declaration.js";
 import { unresolvedReferenceRule } from "./rules/unresolved-reference.js";
@@ -216,6 +217,34 @@ export interface AuditReport {
    * no existing key moves in the report object's insertion order.
    */
   readonly unreadColors: readonly UnreadColor[];
+  /**
+   * What the config's `consumers` key contributed to `dead-token`: each file
+   * read (sorted), the distinct `--names` it uses, and how many tokens it
+   * credited — judged names no `var()` in the stylesheet references that the
+   * file names, i.e. the findings it took away. `credited` / `creditedTokens`
+   * are the union over every file. ABSENT (not empty) unless
+   * {@link AuditOptions.consumers} was passed, so a report without the key is
+   * byte-identical to before it existed; appended last so no existing key
+   * moves in the insertion order `--json` preserves.
+   */
+  readonly consumers?: ConsumersReport;
+}
+
+/** The `consumers` leg of an {@link AuditReport}. */
+export interface ConsumersReport {
+  readonly files: readonly {
+    readonly path: string;
+    /** Distinct `--names` the file uses through `var(--name`. */
+    readonly names: number;
+    /** Tokens `dead-token` would otherwise have reported that this file names. */
+    readonly credited: number;
+  }[];
+  /** Distinct `--names` over all files. */
+  readonly names: number;
+  /** Tokens credited by at least one file. */
+  readonly credited: number;
+  /** Those tokens, sorted. */
+  readonly creditedTokens: readonly string[];
 }
 
 /**
@@ -293,6 +322,14 @@ export interface AuditOptions {
    * and no rule is off.
    */
   readonly disabledRules?: readonly RuleId[];
+
+  /**
+   * The files the config's `consumers` key named, already read (see
+   * `readConsumers`). Their `var(--name` uses count as uses for `dead-token`
+   * ONLY — no other rule sees them — and the report gains a `consumers` leg.
+   * Omitted: today's behaviour, byte-identically, and no such leg.
+   */
+  readonly consumers?: readonly ConsumerSource[];
 }
 
 /**
@@ -1188,7 +1225,14 @@ export function audit(
   const names = new TokenNames(resolved);
 
   const collisions = collisionRule(resolved, names);
-  const dead = deadTokenRule(resolved, names);
+  const consumerNames = new Set<string>(
+    (options.consumers ?? []).flatMap((source) => source.names),
+  );
+  const { findings: dead, credited: creditedNames } = deadTokenAnalysis(
+    resolved,
+    names,
+    consumerNames,
+  );
   const scale = scaleCollapseRule(resolved, names);
   const family = familyConsistencyRule(resolved, names);
   const unresolved = unresolvedReferenceRule(resolved, names);
@@ -1395,5 +1439,19 @@ export function audit(
     skippedDisabled,
     coverage: coverageReport(resolved),
     unreadColors: unreadColorsReport(resolved),
+    ...(options.consumers !== undefined
+      ? {
+          consumers: {
+            files: options.consumers.map((source) => ({
+              path: source.path,
+              names: source.names.length,
+              credited: source.names.filter((n) => creditedNames.has(n)).length,
+            })),
+            names: consumerNames.size,
+            credited: creditedNames.size,
+            creditedTokens: [...creditedNames].sort(),
+          },
+        }
+      : {}),
   };
 }

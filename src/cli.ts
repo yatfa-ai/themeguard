@@ -349,6 +349,7 @@ import {
   type ConfigDocument,
   type SuppressionEntry,
 } from "./config.js";
+import { readConsumers, type ConsumerSource } from "./consumers.js";
 import { DirectiveError } from "./directives.js";
 import { discoverCss, foldPartials, isDirectory, type SkippedComponent } from "./discover.js";
 import { loadStylesheet, StyleBlockError } from "./load.js";
@@ -1049,6 +1050,7 @@ function auditStylesheet(
   // `file` scopes resolve against below.
   let suppressions;
   let disabledRules: readonly RuleId[] | undefined;
+  let consumers: readonly ConsumerSource[] | undefined;
   let configDir: string | null = null;
   let configHome: string | null = null;
   // The whole document, hoisted for the load below: its `themes` ride to the
@@ -1068,6 +1070,14 @@ function auditStylesheet(
       configDocument = document;
       suppressions = document?.suppress;
       disabledRules = document?.disabledRules;
+      // The `consumers` key: files outside the stylesheet whose var() uses
+      // count for dead-token. Read HERE, with the config, so a path that does
+      // not exist or cannot be read is the same exit-2 refusal as any other
+      // unhonourable config — before the stylesheet is loaded, before a
+      // single line of the report prints.
+      if (document?.consumers !== undefined) {
+        consumers = readConsumers(configPath, document.consumers);
+      }
     }
   } catch (error) {
     io.err(
@@ -1180,6 +1190,7 @@ function auditStylesheet(
     // matched nothing — instead of suppressing by accident of ordering.
     disabledRules,
     stylesheet: auditedStylesheet,
+    consumers,
   });
   // The cross-file aim of each unmatched site-scoped judgement — DIAGNOSIS
   // only, derived from the finished report and consulted by nothing that
@@ -1599,6 +1610,34 @@ export function formatReport(
     }
   }
   lines.push("");
+
+  // The consumers section: printed ONLY when the config's `consumers` key is
+  // set (an absent key leaves every line of the report as it always was),
+  // counted like the sections around it, and never an exit code — it is the
+  // account of what the named files credited to dead-token.
+  if (report.consumers !== undefined) {
+    const { files, names, credited, creditedTokens } = report.consumers;
+    lines.push(
+      `consumers (${files.length} ${files.length === 1 ? "file" : "files"}, ${names} distinct ${names === 1 ? "name" : "names"}, ${credited} ${credited === 1 ? "token" : "tokens"} credited)`,
+    );
+    if (files.length === 0) {
+      lines.push("  no files read — the \"consumers\" key names nothing.");
+    }
+    for (const file of files) {
+      lines.push(
+        `  ${file.path}: ${file.names} distinct ${file.names === 1 ? "name" : "names"}, credited ${file.credited} declared ${file.credited === 1 ? "token" : "tokens"}`,
+      );
+    }
+    if (files.length > 0) {
+      lines.push(
+        "  only var(--name uses count, and only for dead-token: " +
+          (credited === 0
+            ? "no declared token that dead-token would report was named."
+            : `credited ${creditedTokens.join(", ")}.`),
+      );
+    }
+    lines.push("");
+  }
 
   // Unread colours under the same precedent: the colour-valued tokens the
   // colour rules did not read, counted, named, printed even at zero, and never

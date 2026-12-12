@@ -62,8 +62,25 @@ import { TokenNames } from "./tokens.js";
 export function deadTokenRule(
   resolved: ResolvedStylesheet,
   names: TokenNames = new TokenNames(resolved),
+  consumers: ReadonlySet<string> = new Set(),
 ): Finding[] {
+  return deadTokenAnalysis(resolved, names, consumers).findings;
+}
+
+/**
+ * The rule's findings AND the tokens the `consumers` config key credited: the
+ * judged names no `var()` in the stylesheet references but a consumer file
+ * names, i.e. exactly the findings the consumers took away. `consumers` is the
+ * set of `--names` read out of the files the config named; it feeds this rule
+ * and no other.
+ */
+export function deadTokenAnalysis(
+  resolved: ResolvedStylesheet,
+  names: TokenNames,
+  consumers: ReadonlySet<string> = new Set(),
+): { findings: Finding[]; credited: Set<string> } {
   const referenced = new Set(resolved.stylesheet.references.map((r) => r.name));
+  const credited = new Set<string>();
 
   // One candidate per NAME, remembering every place it is declared.
   const declaredAt = new Map<string, { selector: string; line: number; origin?: string }[]>();
@@ -89,6 +106,10 @@ export function deadTokenRule(
     // this stylesheet can see — the same unreachable-consumer reason the alias
     // layer is exempt, and the ONLY judgement it is exempt from.
     if (names.isThemeLayer(name)) continue;
+    if (consumers.has(name)) {
+      credited.add(name);
+      continue;
+    }
     findings.push({
       rule: "dead-token",
       theme: null,
@@ -104,5 +125,5 @@ export function deadTokenRule(
       },
     });
   }
-  return findings;
+  return { findings, credited };
 }
