@@ -267,7 +267,6 @@ describe("a functional pseudo-class's ARGUMENT is not the subject (audit YATFA-6
     // has a special case in the source, and a pseudo-class invented next year is
     // handled the same way.
     for (const sel of [
-      ':host-context([data-theme="winter"])',
       '::slotted([data-theme="winter"])',
       ':nth-child(1 of [data-theme="winter"])',
     ]) {
@@ -339,9 +338,11 @@ describe("a grouping pseudo-class NESTED inside a containment one is not the sub
     expect(
       parseStylesheet('.x:nth-child(1 of :is([data-theme="winter"])) { --x: 1px; }').scopes[0].kind,
     ).toBe("other");
+    // `:host-context(<compound>)` reads its argument as the theme it names, so a
+    // grouping around the attribute is looked through like `:host(:is(…))`.
     expect(
-      parseStylesheet(':host-context(:is([data-theme="winter"])) { --x: 1px; }').scopes[0].kind,
-    ).toBe("other");
+      parseStylesheet(':host-context(:is([data-theme="winter"])) { --x: 1px; }').scopes[0].theme,
+    ).toBe("winter");
   });
 
   it("still classifies by the SUBJECT when the subject IS a scope", () => {

@@ -194,8 +194,12 @@ the whole selector must be the bare element, case-folded — and the boundaries 
 - **The shadow-DOM host is the base too**: a bare `:host { … }` (Lit, Shoelace, Stencil, Material Web)
   files as the base scope, ranked below every `:root` spelling (a `:host` rule loses to the embedding
   document's styles) and `:where(:host)` below it; `:host(.dark)` / `:host([data-theme=dark])` are read
-  through their argument as that theme. `:host-context()`, `::slotted()`, `:host .child` and `:host(.a) .b`
-  are **not** base — they keep their current reading. `:root, :host { … }` is still one base scope.
+  through their argument as that theme, and so is `:host-context(.dark)` / `:host-context([data-theme=dark])`
+  (a judgement: `:host-context(X)` matches the host or any ancestor matching `X`, and it is read as exactly the
+  same theme as `:host(X)` — ancestor-or-self is not modelled; an argument naming no theme —
+  `:host-context(html)`, `:host-context(:root)`, `:host-context(.card)` — stays out of every table, and an
+  unnamed class there is refused like any other, pointing at the `themes` key). `::slotted()`, `:host .child`
+  and `:host(.a) .b` are **not** base — they keep their current reading. `:root, :host { … }` is still one base scope.
 
 An OS-preference palette is a theme of its own, not a shadow over the base. `@media
 (prefers-color-scheme: dark) { :root { … } }` — how GitHub Primer, shadcn and plain-vanilla dark mode

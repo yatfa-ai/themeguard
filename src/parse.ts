@@ -756,10 +756,10 @@ function extractMatchesAny(compound: string): { rest: string; args: string[] } {
  * the same silent-wrong-data defect the combinator check closes for
  * `[data-theme="winter"] .code-block`, arriving by a different route.
  *
- * This strips by SHAPE rather than by name, so `:has()`, `:host-context()`,
- * `::slotted()`, `:nth-child(… of …)` and any functional pseudo invented next
- * year are all handled by construction — the two that provably ARE the scope are
- * excepted above, and nothing else needs enumerating. A non-functional pseudo
+ * This strips by SHAPE rather than by name, so `:has()`, `::slotted()`,
+ * `:nth-child(… of …)` and any functional pseudo invented next year are all
+ * handled by construction — the two that provably ARE the scope are excepted
+ * above, and nothing else needs enumerating. A non-functional pseudo
  * (`:root:hover`) carries no arguments and is untouched.
  */
 function stripFunctionalArgs(compound: string): string {
@@ -772,6 +772,23 @@ function stripFunctionalArgs(compound: string): string {
     if (end === -1) return out.slice(0, at);
     out = out.slice(0, at) + out.slice(end + 1);
   }
+}
+
+/**
+ * The argument of a compound that is EXACTLY `:host-context(<arg>)` (case-folded,
+ * the closing paren ending the compound), or `null` for any other shape —
+ * `:host-context(.a):hover` and an unclosed argument list decline (and
+ * `:host-context(.a) .b` never reaches here: the combinator split already made
+ * it two compounds). The one place both the classifier and the unnamed-theme
+ * refusal read the argument from, so they cannot disagree about which
+ * spellings carry a theme.
+ */
+function hostContextArgument(compound: string): string | null {
+  const text = compound.trim();
+  if (!/^:host-context\s*\(/i.test(blankStrings(text))) return null;
+  const open = text.indexOf("(");
+  if (closingParen(text, open) !== text.length - 1) return null;
+  return text.slice(open + 1, -1);
 }
 
 /** Blank quoted string contents so a literal `:root` in an attribute value cannot classify. */
@@ -1181,6 +1198,8 @@ function attributeThemeSubject(selector: string): string | null {
   const raw = selector.trim();
   const compounds = splitCombinators(raw);
   if (compounds.length !== 1) return null;
+  const hostContext = hostContextArgument(compounds[0]);
+  if (hostContext !== null) return attributeThemeSubject(hostContext);
   const subject = stripNegations(compounds[0]);
   const { rest: grouped } = extractMatchesAny(subject);
   const rest = blankStrings(stripFunctionalArgs(grouped));
@@ -1223,6 +1242,9 @@ function classThemeSubject(selector: string): string | null {
   const raw = selector.trim();
   const compounds = splitCombinators(raw);
   if (compounds.length !== 1) return null;
+  // `:host-context(.dark-theme)` names its theme in the argument, as `:host()` does.
+  const hostContext = hostContextArgument(compounds[0]);
+  if (hostContext !== null) return classThemeSubject(hostContext);
   const subject = stripNegations(compounds[0]);
   const { rest: grouped } = extractMatchesAny(subject);
   const rest = stripFunctionalArgs(grouped);
@@ -1264,8 +1286,10 @@ function classThemeSubject(selector: string): string | null {
  * whole prelude, case-folded) is the base scope at {@link BASE_RANK_HOST}, and
  * `:host(<compound>)` is read THROUGH its argument — the argument of `:host()` is
  * the host element's own compound, so `:host(.dark)` and `:host([data-theme=dark])`
- * are theme scopes exactly as `.dark` / `[data-theme=dark]` are. `:host-context()`,
- * `::slotted()`, `:host .child` and `:host(.a) .b` stay `other`.
+ * are theme scopes exactly as `.dark` / `[data-theme=dark]` are. `:host-context(<compound>)`
+ * is read through its argument the same way, as exactly the theme `:host(<compound>)`
+ * names (ancestor-or-self is not modelled). `::slotted()`, `:host .child` and
+ * `:host(.a) .b` stay `other`.
  *
  * `solo` says whether this selector is the WHOLE prelude (one selector in the
  * list). The bare-element test requires it: `html, body { … }` declares on the
@@ -1371,6 +1395,18 @@ function classifyOne(
     const open = text.indexOf("(");
     if (closingParen(text, open) !== text.length - 1) return [];
     return classifyOne(text.slice(open + 1, -1), recognition, false, null, scheme)
+      .filter((f) => f.kind === "theme")
+      .map((f) => ({ ...f, matched: raw }));
+  }
+
+  // `:host-context(<compound>)` — the same reading as its `:host(<compound>)`
+  // sibling: the argument names the theme the host sits under, read as exactly
+  // the theme `:host(<compound>)` would name (ancestor-or-self is not modelled).
+  // Only THEMES come back; `:host-context(html)` / `(:root)` / `(.card)` name
+  // none and stay `other`.
+  const hostContextArg = hostContextArgument(compounds[0]);
+  if (hostContextArg !== null) {
+    return classifyOne(hostContextArg, recognition, false, null, scheme)
       .filter((f) => f.kind === "theme")
       .map((f) => ({ ...f, matched: raw }));
   }
