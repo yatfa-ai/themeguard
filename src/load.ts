@@ -132,6 +132,7 @@ import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
 import { DirectiveError, scanIgnoreDirectives, type IgnoreDirective } from "./directives.js";
 import {
   descendantPaletteThemes,
+  rootStatePaletteSelectors,
   parseStylesheet,
   type Scope,
   type Stylesheet,
@@ -274,6 +275,19 @@ function descendantPaletteError(selectors: readonly string[], path: string): Con
   return new LoaderRefusalError(
     path,
     `a palette written on body beneath a theme: ${selectors.join(", ")} — themeguard reads a descendant of a theme as a component, so this palette was not audited — write it on the theme itself (\`.dark { … }\`, \`html.dark { … }\`, \`[data-theme=dark] { … }\`).`,
+  );
+}
+
+/**
+ * The refusal for a full palette written on `:root` under a STATE
+ * (`:root:has(#dark:checked)`, `:root:focus-within`, `:root:lang(ar)`):
+ * themeguard reads that subject as the base scope, so the palette folds
+ * last-wins into the base and was never audited as a palette of its own.
+ */
+function rootStatePaletteError(selectors: readonly string[], path: string): ConfigError {
+  return new LoaderRefusalError(
+    path,
+    `a palette written on :root under a state: ${selectors.join(", ")} — themeguard reads :root as the base scope, so this palette is folded into the base and was not audited — write it on a recognised spelling (\`:root.dark\`, \`[data-theme=dark]\`, or a \`prefers-color-scheme\` block).`,
   );
 }
 
@@ -522,6 +536,12 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
   });
   if (descendants.length > 0) {
     throw descendantPaletteError(descendants, configPath);
+  }
+  // A full palette written on `:root` under a state (`:root:has(#dark:checked)`)
+  // folds into the base; refused at the same bar rather than passed.
+  const stateful = rootStatePaletteSelectors(sheet.scopes);
+  if (stateful.length > 0) {
+    throw rootStatePaletteError(stateful, configPath);
   }
   return sheet;
 }

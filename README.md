@@ -268,6 +268,16 @@ the selector instead of reporting success on a half-read sheet; the fix is to wr
 theme itself (`.dark { … }`, `html.dark { … }`, `[data-theme=dark] { … }`). Smaller overrides, other
 subjects (`.dark .card`, `.dark main`, `.dark #app`) and unrecognised ancestors keep today's reading.
 
+Likewise refused: a full palette written on `:root` under a STATE — the CSS-only dark toggle
+`:root:has(#dark:checked) { … }`, `:root:focus-within`, `:root:target`, `:root:lang(ar)`. `:root` is
+the base scope, so such a block folds last-wins into the base table: it erases the base's own
+collisions (or reports a false one) and the conditional palette is never audited. Once a `:root` block
+carrying a state pseudo-class restates at least half of the base palette (and at least three of its
+names) — the same bar again — themeguard exits 2 naming the selector; write the palette on a
+recognised spelling (`:root.dark`, `[data-theme=dark]`, or a `prefers-color-scheme` block). A small
+conditional override (`:root:has(#dark:checked) { --accent: red; }`), negation-only spellings
+(`:root:not(.dark)`) and a second plain `:root` block keep today's reading.
+
 The attribute form is recognised under two built-in attribute names, `data-theme` and Bootstrap 5.3's
 `data-bs-theme` (`[data-bs-theme=dark]`, quoted or not): the theme is the attribute value, so `light` /
 `dark` land in the same tables whichever spelling is used, and a compound subject such as
