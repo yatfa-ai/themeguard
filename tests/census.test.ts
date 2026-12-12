@@ -600,7 +600,8 @@ describe("a prefers-color-scheme :root block is its own scope, not a fold (YATFA
     // resolver folds the declarations into the base exactly as before.
     for (const prelude of [
       "@media (min-width: 40rem)",
-      "@media print",
+      "@media print and (min-width: 40rem)",
+      "@media (forced-colors: none)",
       "@media (prefers-reduced-motion: reduce)",
       "@supports (display: grid)",
       "@layer base",
@@ -609,6 +610,20 @@ describe("a prefers-color-scheme :root block is its own scope, not a fold (YATFA
       expect(scopes, prelude).toHaveLength(1);
       expect(scopes[0].kind, prelude).toBe("root");
       expect(scopes[0].colorScheme, prelude).toBeUndefined();
+    }
+  });
+
+  it("reads a bare `@media print` and `(forced-colors: active)` as their own themes", () => {
+    for (const [prelude, name] of [
+      ["@media print", "print"],
+      ["@media   PRINT", "print"],
+      ["@media (forced-colors: active)", "forced-colors"],
+      ["@media only screen and (forced-colors:ACTIVE)", "forced-colors"],
+    ] as const) {
+      const scopes = parseOne(prelude);
+      expect(scopes, prelude).toHaveLength(1);
+      expect(scopes[0].kind, prelude).toBe("root");
+      expect(scopes[0].colorScheme, prelude).toBe(name);
     }
   });
 

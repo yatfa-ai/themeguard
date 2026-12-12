@@ -114,6 +114,7 @@
  * headline even at zero — and only the findings half is a rule.
  */
 
+import { PARTIAL_MEDIUM_THEMES } from "../parse.js";
 import { ROOT_THEME, type ResolvedStylesheet } from "../resolve.js";
 import type { TokenKind } from "../resolve.js";
 import { positionClause, siteFromToken, type Finding, type FindingSite } from "./finding.js";
@@ -264,6 +265,10 @@ export function familyConsistencyRule(
   const members = [...names.declared].filter((n) => !names.isAlias(n)).sort();
 
   for (const theme of resolved.themes) {
+    // A `print` / `forced-colors` block restates only the few tokens that
+    // medium needs; the rest inheriting is its normal shape, not a family
+    // left half-tuned (see {@link PARTIAL_MEDIUM_THEMES}).
+    if (PARTIAL_MEDIUM_THEMES.includes(theme)) continue;
     for (const token of resolved.tokensFor(theme)) {
       if (token.origin !== "inherited") continue;
       const head = names.head(token.name);
