@@ -177,6 +177,14 @@ export interface ThemeCoverage {
    * declared serialises exactly what it did before.
    */
   readonly implicit?: boolean;
+  /**
+   * True only on a theme declared ONLY by daisyUI `@plugin "daisyui/theme"`
+   * blocks ({@link ResolvedStylesheet.pluginThemes}). daisyUI merges such a
+   * block over its own built-in theme of that name, so a base token the block
+   * does not write is not known to come from `:root`: {@link inherited} is
+   * left empty and no inheritance is asserted. Absent on every other theme.
+   */
+  readonly plugin?: boolean;
 }
 
 /**
@@ -213,6 +221,7 @@ export function coverageReport(
     const overridden: CoverageEntry[] = [];
     const inherited: CoverageEntry[] = [];
     const registered: CoverageEntry[] = [];
+    const plugin = resolved.pluginThemes.includes(theme);
     for (const name of baseNames) {
       const token = resolved.token(name, theme);
       if (token === undefined) {
@@ -229,8 +238,10 @@ export function coverageReport(
         status: token.origin === "declared" ? "overridden" : "inherited",
         kind: token.kind,
       };
-      if (entry.status === "inherited") inherited.push(entry);
-      else overridden.push(entry);
+      if (entry.status === "inherited") {
+        // A plugin theme's unwritten tokens come from daisyUI, not `:root`.
+        if (!plugin) inherited.push(entry);
+      } else overridden.push(entry);
     }
     return {
       theme,
@@ -239,6 +250,7 @@ export function coverageReport(
       inherited,
       ...(registered.length > 0 ? { registered } : {}),
       ...(resolved.implicitThemes.includes(theme) ? { implicit: true as const } : {}),
+      ...(plugin ? { plugin: true as const } : {}),
     };
   });
 }
@@ -269,6 +281,10 @@ export function familyConsistencyRule(
     // medium needs; the rest inheriting is its normal shape, not a family
     // left half-tuned (see {@link PARTIAL_MEDIUM_THEMES}).
     if (PARTIAL_MEDIUM_THEMES.includes(theme)) continue;
+    // A daisyUI plugin theme is merged over daisyUI's own built-in theme, so
+    // "inherited from :root" is not a fact about it (see {@link
+    // ResolvedStylesheet.pluginThemes}).
+    if (resolved.pluginThemes.includes(theme)) continue;
     for (const token of resolved.tokensFor(theme)) {
       if (token.origin !== "inherited") continue;
       const head = names.head(token.name);

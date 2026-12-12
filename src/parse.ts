@@ -22,6 +22,11 @@
  *                                     the block may be `html { … }` exactly
  *                                     as well as `:root { … }`.
  *
+ * Beside those, daisyUI v5's `@plugin "daisyui/theme" { name: "dark"; --color-…: … }`
+ * palette block is read as the `[data-theme="<name>"]` scope it generates
+ * ({@link readPluginTheme}); `default: true` also contributes the block to the
+ * base at the lowest rank.
+ *
  * A fifth spelling of the dark/light scopes is the class form — `.dark`,
  * `html.dark`, `body.dark`, `:root.dark` (and `.light`) — read as the `dark` /
  * `light` theme; see {@link classThemeOf}. Class names beyond that pair are
@@ -216,6 +221,16 @@ export interface Scope {
    * namespace and stays `kind === "theme-inline"`; it never carries this flag.
    */
   readonly atTheme?: true;
+  /**
+   * True on the scopes a daisyUI v5 `@plugin "daisyui/theme" { … }` block opens
+   * ({@link readPluginTheme}) — its `[data-theme="<name>"]` theme scope and, for
+   * `default: true`, the base scope it also feeds — and absent elsewhere. A
+   * provenance flag: the tokens are consumed by daisyUI's generated utilities a
+   * source read cannot see (so `dead-token` skips them, like `@theme`), and the
+   * block is merged over daisyUI's own built-in theme of that name, so a token
+   * it does not write is NOT necessarily inherited from this sheet's `:root`.
+   */
+  readonly daisyTheme?: true;
   /**
    * The imported file this scope was spliced from — the target's path relative
    * to the audit's ENTRY file, normalized (`tokens.css`, `shared/props.css`) —
@@ -1675,6 +1690,78 @@ function familyOf(condition: PaletteCondition): string {
 }
 
 /**
+ * `@plugin "daisyui/theme"` — the specifier exactly, either quote. Every other
+ * `@plugin` (`"daisyui"`, `"./x.js"`, `"daisyui/theme/extra"`) keeps today's
+ * reading: a transparent nesting at-rule that opens no scope.
+ */
+const DAISY_THEME_PLUGIN = /^@plugin\s+(?:"daisyui\/theme"|'daisyui\/theme')$/i;
+
+/** daisyUI's own default for an unnamed `@plugin "daisyui/theme"` block. */
+const DAISY_DEFAULT_THEME_NAME = "custom-theme";
+
+/**
+ * Read a `@plugin "daisyui/theme" { … }` body as the palette scopes it
+ * generates (daisyUI 5.8.3 `theme/index.js`): the `--*` declarations are the
+ * tokens, and `name` (default `custom-theme`) picks the `[data-theme="<name>"]`
+ * scope they land in, classified by the same rule a hand-written
+ * `[data-theme="…"]` block gets — so `name: "dark"` is the dark view. `default:
+ * true` ALSO adds `:where(:root)`, so the block additionally feeds the base
+ * scope, at the lowest rank ({@link BASE_RANK_THEME}, the `@theme` rank).
+ * `name`, `default`, `prefersdark`, `color-scheme`, `themecontroller` and `root`
+ * are options, never tokens. `prefersdark: true` makes daisyUI emit the same
+ * declarations again under `@media (prefers-color-scheme: dark)`; that copy is
+ * deliberately NOT read — one palette is one theme, audited under its `name`.
+ * A block with no `--*` declaration produces nothing.
+ */
+function readPluginTheme(
+  prelude: string,
+  body: string,
+  bodyStart: number,
+  blockLine: number,
+  lines: number[],
+  recognition: Recognition,
+  references: Reference[],
+): Scope[] {
+  const options = new Map<string, string>();
+  for (const { property, value } of readPairs(body, bodyStart, lines)) {
+    if (property.startsWith("--")) continue;
+    options.set(property.toLowerCase(), value.replace(/^(["'])([\s\S]*)\1$/, "$2").trim());
+  }
+  const declarations = readDeclarations(body, bodyStart, lines);
+  if (declarations.length === 0) return [];
+  const rawName = options.get("name") ?? "";
+  const name = rawName === "" ? DAISY_DEFAULT_THEME_NAME : rawName;
+  const selector = `[data-theme="${name.replace(/["\\\n]/g, "")}"]`;
+  const themeMatches = classifySelectors(selector, recognition, null).filter((m) => m.kind === "theme");
+  if (themeMatches.length === 0) return [];
+  references.push(
+    ...readReferences(body, bodyStart, lines, prelude, themeMatches.map((m) => m.kind)),
+  );
+  const out: Scope[] = themeMatches.map(({ kind, theme, matchedSelector }) => ({
+    kind,
+    selector: prelude,
+    matchedSelector,
+    theme,
+    daisyTheme: true as const,
+    line: blockLine,
+    declarations,
+  }));
+  if (/^true$/i.test(options.get("default") ?? "")) {
+    out.push({
+      kind: "root",
+      selector: prelude,
+      matchedSelector: prelude,
+      theme: null,
+      baseRank: BASE_RANK_THEME,
+      daisyTheme: true as const,
+      line: blockLine,
+      declarations,
+    });
+  }
+  return out;
+}
+
+/**
  * Parse a stylesheet into its custom-property-declaring scopes.
  *
  * Nested at-rules (`@media`, `@supports`, `@layer`) are recursed into, so a
@@ -1764,7 +1851,13 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
           // properties), so it takes the qualified-rule path below whatever
           // its options — `inline` or not.
           const isNestingAtRule = selector.startsWith("@") && themeAtRuleKind(selector) === null;
-          if (isNestingAtRule) {
+          if (parent === null && DAISY_THEME_PLUGIN.test(rawSelector)) {
+            // A daisyUI v5 palette block: its body is options and
+            // declarations (never rules), so it opens scopes of its own.
+            scopes.push(
+              ...readPluginTheme(rawSelector, body, bodyStart, lines[blockStart] ?? 1, lines, recognition, references),
+            );
+          } else if (isNestingAtRule) {
             // `@property --name { … }` registers a custom property; its body
             // is descriptors, not declarations, so it yields a registration
             // and no scope. Only where CSS allows it: not inside a style rule.

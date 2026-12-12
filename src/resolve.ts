@@ -247,6 +247,16 @@ export interface ResolvedStylesheet {
    * a sheet whose every theme is declared.
    */
   readonly implicitThemes: readonly string[];
+  /**
+   * The themes in {@link themes} declared ONLY by daisyUI `@plugin
+   * "daisyui/theme"` blocks ({@link Scope.daisyTheme}) — never also by a
+   * hand-written `[data-theme]` / media block of the same name. daisyUI merges
+   * such a block over its own built-in theme of that name, so a token the block
+   * does not write is not known to come from this sheet's `:root`: coverage and
+   * family-consistency assert no inheritance for these themes. Empty — never
+   * absent — for a sheet with no plugin theme.
+   */
+  readonly pluginThemes: readonly string[];
   /** Every token, for every theme. */
   readonly tokens: readonly ResolvedToken[];
   /** Per theme, the `:root` tokens that theme does not override. */
@@ -747,6 +757,16 @@ export function resolveStylesheet(sheet: Stylesheet): ResolvedStylesheet {
   const tokens: ResolvedToken[] = [];
   const absences: ThemeAbsence[] = [];
 
+  // Themes only daisyUI plugin blocks declare (see
+  // {@link ResolvedStylesheet.pluginThemes}). A same-named hand-written block
+  // makes the theme the sheet's own reading again.
+  const pluginThemes = themeNames.filter((name) => {
+    const declaring = overrides.filter(
+      (s) => (s.kind === "root" ? s.colorScheme : s.theme) === name,
+    );
+    return declaring.length > 0 && declaring.every((s) => s.daisyTheme === true);
+  });
+
   // One theme's token rows. Extracted from the loop below so the implicit
   // `dark` view (minted AFTER the declared themes' walks, when the base palette
   // turns out to speak `light-dark()`) runs the exact same code — its rows are
@@ -996,6 +1016,7 @@ export function resolveStylesheet(sheet: Stylesheet): ResolvedStylesheet {
   return {
     themes: themeNames,
     implicitThemes,
+    pluginThemes,
     tokens,
     absences,
     stylesheet: sheet,

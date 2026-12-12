@@ -133,7 +133,9 @@ export class TokenNames {
   /**
    * The names declared in a plain Tailwind v4 `@theme { … }` block (`@theme`,
    * `@theme static`, `@theme default`) — the palette Tailwind turns into
-   * utilities (`--color-brand-500` → `bg-brand-500`).
+   * utilities (`--color-brand-500` → `bg-brand-500`) — and in a daisyUI v5
+   * `@plugin "daisyui/theme" { … }` block, whose consumers are daisyUI's
+   * generated utilities, equally invisible to a source read.
    *
    * Unlike {@link aliasLayer} these are judged declarations: the literals ARE
    * the palette, so collision, scale-collapse, duplicate-declaration, coverage
@@ -166,7 +168,7 @@ export class TokenNames {
       for (const d of scope.declarations) {
         declared.add(d.name);
         if (scope.kind === "theme-inline") alias.add(d.name);
-        if (scope.atTheme) themeLayer.add(d.name);
+        if (scope.atTheme || scope.daisyTheme) themeLayer.add(d.name);
       }
     }
     this.declared = declared;
