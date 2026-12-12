@@ -139,6 +139,7 @@ export {
 
 export {
   descendantPaletteThemes,
+  operatorAttributePalettes,
   parseStylesheet,
   registeredInitialValues,
   rootStatePaletteSelectors,
@@ -146,6 +147,7 @@ export {
   unrecognisedAttributeThemes,
   unrecognisedClassTheme,
   unrecognisedClassThemes,
+  type OperatorAttributePalette,
   type Declaration,
   type Reference,
   type Registration,
