@@ -68,6 +68,7 @@ export {
 
 export type { SuppressionEntry, ConfigDocument } from "./config.js";
 export { readConsumers, consumerNames, type ConsumerSource } from "./consumers.js";
+export { rgbWrappedNames, wrapperUses } from "./rgb-wrapper.js";
 
 export {
   sortFindings,
@@ -120,6 +121,7 @@ export {
 export {
   parseColor,
   parseHslTriple,
+  parseRgbTriple,
   parseTokenColor,
   fromHsl,
   rgba,
@@ -162,6 +164,7 @@ export { extractStyleBlocks, HOST_EXTENSIONS, type StyleBlocks } from "./stylebl
 export {
   resolveCss,
   resolveStylesheet,
+  type ResolveOptions,
   ROOT_THEME,
   type ResolvedStylesheet,
   type ResolvedToken,

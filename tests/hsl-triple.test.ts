@@ -97,17 +97,17 @@ describe("bare HSL channel triple as a colour", () => {
 
 describe("bare R G B triple stays unread but is named", () => {
   it("names a three-number value as channel-triple", () => {
-    for (const v of ["255 255 255", "15 23 42", "15 23 42 / 0.5", "0.5 0.5 0.5"]) {
+    for (const v of ["255 255 255", "15 23 42", "15 23 42 / 0.5", "0.5 0.5 0.5", "255, 255, 255", "15,23,42", "15, 23, 42 / 0.5"]) {
       expect(unreadColorSyntax(v), v).toBe("channel-triple");
     }
-    for (const v of ["1px 2px 3px", "10 20", "1 2 3 4", "222 47% 11%", "red", "0"]) {
+    for (const v of ["1px 2px 3px", "10 20", "1 2 3 4", "222 47% 11%", "red", "0", "1, 2", "1, 2, 3, 4", "1, 2 3"]) {
       expect(unreadColorSyntax(v), v).not.toBe("channel-triple");
     }
   });
 
-  it("lists a Tailwind v3 rgb-channel palette under unread-colors and moves no exit code", () => {
+  it("lists an R G B palette no rgb() wrapper evidence reads under unread-colors and moves no exit code", () => {
     const css = `:root { --x: 255 255 255; --y: 15 23 42; }
-body { background: rgb(var(--x) / 1); color: rgb(var(--y) / 1); }`;
+body { background: var(--x); color: hsl(var(--y)); }`;
     const result = run(sheet("rgbtriple.css", css));
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("unread-colors (2)");

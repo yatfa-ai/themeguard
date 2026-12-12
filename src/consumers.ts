@@ -28,6 +28,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { ConfigError } from "./config.js";
+import { consumerWrapperEvidence } from "./rgb-wrapper.js";
 
 /** The extensions a DIRECTORY element is walked for (a named file is read whatever it is called). */
 export const CONSUMER_EXTENSIONS: readonly string[] = [
@@ -51,6 +52,15 @@ export interface ConsumerSource {
   readonly path: string;
   /** The distinct custom-property names its `var(--name` uses carry, sorted. */
   readonly names: readonly string[];
+  /**
+   * The names with at least one use written as `rgb(var(--x) …)` /
+   * `rgba(var(--x), …)` — Tailwind v3's `rgb(var(--x) / <alpha-value>)`. Read
+   * ONLY as wrapper evidence for a bare `R G B` channel triple (see
+   * `rgb-wrapper.ts`); `dead-token` credits by {@link names} alone.
+   */
+  readonly rgbWrapped?: readonly string[];
+  /** The names with at least one use that is NOT such a wrapper; spoils the wrapper evidence. */
+  readonly nonRgbUses?: readonly string[];
 }
 
 const VAR_USE = /var\(\s*(--[\w-]+)/g;
@@ -141,9 +151,12 @@ export function readConsumers(
         }`,
       );
     }
+    const evidence = consumerWrapperEvidence(text);
     sources.push({
       path: relative(base, file).split(sep).join("/"),
       names: consumerNames(text),
+      rgbWrapped: evidence.rgbWrapped,
+      nonRgbUses: evidence.nonRgbUses,
     });
   }
   sources.sort((a, b) => byPath(a.path, b.path));

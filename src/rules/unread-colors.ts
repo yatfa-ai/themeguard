@@ -11,7 +11,10 @@
  * operand the parser cannot read), relative colour syntax
  * (`oklch(from var(--x) l c h)`), an rgb/hsl/hwb/lab/lch/oklab/oklch call with
  * a `var()` or `calc()` argument (`hsl(var(--h) 0% 13.3%)`), `color()` in a
- * space other than `srgb`, `currentColor` and the system-colour keywords. Such a token is silently
+ * space other than `srgb`, `currentColor`, the system-colour keywords and a bare
+ * `R G B` channel triple no `rgb()`/`rgba()` wrapper evidence reads
+ * (`rgb-wrapper.ts`: read when EVERY use of the token is such a wrapper).
+ * Such a token is silently
  * absent from collision, scale-collapse and the contrast measurements, and
  * without this inventory the report reads as a complete audit.
  *
@@ -38,7 +41,7 @@
  * colour rules would have judged had they understood the syntax.
  */
 
-import { NUMBER_SOURCE } from "../color.js";
+import { RGB_TRIPLE } from "../color.js";
 import {
   type RegisteredToken,
   type ResolvedStylesheet,
@@ -54,7 +57,8 @@ export interface UnreadColor {
    * `relative-color`, `functional-color(var/calc)` (an rgb/hsl/hwb/lab/lch/
    * oklab/oklch call with a `var()` or `calc()` argument), `color(<space>)`,
    * `currentColor`, `system-color` or `channel-triple` (a bare three-number
-   * value such as `255 255 255`).
+   * value such as `255 255 255` or `255, 255, 255` that no rgb()/rgba()
+   * wrapper evidence read).
    */
   readonly syntax: string;
   /** 1-based line of the declaration the token resolves from. */
@@ -98,15 +102,16 @@ const SYSTEM_COLORS = new Set([
 ]);
 
 /**
- * A bare three-number value (`255 255 255`, `15 23 42 / 0.5`): the Tailwind v3
- * `rgb(var(--x) / <alpha-value>)` channel shape. Whether it is R G B, a hue
- * list or something else depends on the consumer's wrapper, so it is never
- * read as a colour — only named here. (The `<hue> <pct> <pct>` shape is
- * unambiguous and IS read, so it never reaches this check.)
+ * A bare three-number value, space or comma separated (`255 255 255`,
+ * `15, 23, 42`, `15 23 42 / 0.5`): the Tailwind v3 / Bootstrap `rgb(var(--x))`
+ * channel shape. It is read as `rgb(R G B)` by the resolver when every use of
+ * the token is an `rgb()`/`rgba()` wrapper (`rgb-wrapper.ts`); a triple that
+ * reaches this check was NOT read — its uses are not all rgb wrappers, it has
+ * none, or its alpha is not a number — so it is named here instead. (The
+ * `<hue> <pct> <pct>` shape is unambiguous and IS read, so it never reaches
+ * this check.)
  */
-const CHANNEL_TRIPLE = new RegExp(
-  String.raw`^${NUMBER_SOURCE}(?:\s+${NUMBER_SOURCE}){2}(?:\s*\/\s*\S+)?$`,
-);
+const CHANNEL_TRIPLE = RGB_TRIPLE;
 
 /**
  * The name and body of a value that is exactly ONE function call, else null.
