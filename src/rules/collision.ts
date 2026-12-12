@@ -152,6 +152,10 @@ export function collisionRule(
     resolved.themes.some(
       (theme) =>
         theme !== here &&
+        // Forced-colors mode replaces the author's palette with system
+        // colours, so two names sharing a system colour there is the medium
+        // collapsing them, not the author restating an equality.
+        theme !== "forced-colors" &&
         speaksIn(a, theme) &&
         speaksIn(b, theme) &&
         colorValue(a, theme) === colorValue(b, theme),

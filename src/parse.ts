@@ -92,9 +92,27 @@ import type { IgnoreDirective } from "./directives.js";
 /**
  * The palette condition a media query can name on a root scope, and — verbatim
  * — the name of the theme it becomes: the two `prefers-color-scheme` values,
- * and the two single-feature `prefers-contrast` values.
+ * the two single-feature `prefers-contrast` values, the bare `print` media
+ * type, and the single feature `(forced-colors: active)`.
  */
-export type PaletteCondition = "dark" | "light" | "contrast-more" | "contrast-less";
+export type PaletteCondition =
+  | "dark"
+  | "light"
+  | "contrast-more"
+  | "contrast-less"
+  | "print"
+  | "forced-colors";
+
+/**
+ * The themes a bare `@media print` / `(forced-colors: active)` `:root` block
+ * becomes. They are partial by nature — a print block restates a handful of
+ * tokens, a forced-colors block swaps a few for system colours the user agent
+ * then enforces over the whole page — so rules that read "this theme tunes a
+ * family / states an equality" as evidence about the author's intent exempt
+ * them (family-consistency, and as a lockstep witness in collision for
+ * forced-colors). Contrast and colour-scheme themes keep those readings.
+ */
+export const PARTIAL_MEDIUM_THEMES: readonly string[] = ["print", "forced-colors"];
 
 /** Which of the recognised declaration shapes a block is. */
 export type ScopeKind = "root" | "theme" | "theme-inline" | "other";
@@ -132,9 +150,11 @@ export interface Scope {
   readonly theme: string | null;
   /**
    * The `prefers-color-scheme` value (`dark` | `light`) — or the single
-   * `prefers-contrast` feature (`contrast-more` | `contrast-less`, the names
-   * the resulting themes carry) — of the nearest enclosing conditional
-   * at-rule, on the root scopes that condition applies to.
+   * `prefers-contrast` feature (`contrast-more` | `contrast-less`), the bare
+   * `print` media type, or the single `(forced-colors: active)` feature
+   * (`print` | `forced-colors`) — the names the resulting themes carry — of
+   * the nearest enclosing conditional at-rule, on the root scopes that
+   * condition applies to.
    * Absent when no such at-rule encloses the block, and set on `kind ===
    * "root"` scopes only: a conditioned `:root` is NOT a cascade over the base
    * (both blocks are live, selected by the OS setting), so the resolver reads
@@ -1546,7 +1566,7 @@ const COLOR_SCHEME_FEATURE = /\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)/
  * removed: the at-rule itself, the `only`/`and` connectives, and the media
  * types a colour scheme can actually apply to. `print` and `speech` fail this
  * and keep the unconditional reading — a palette conditioned on print is not
- * the OS palette.
+ * the OS palette (a bare `@media print` is its own reading, {@link printOf}).
  */
 const MEDIA_SCHEME_PRELUDE = /^(?:@media|only|screen|all|and|\s)+$/i;
 
@@ -1560,7 +1580,7 @@ const MEDIA_SCHEME_PRELUDE = /^(?:@media|only|screen|all|and|\s)+$/i;
  * value names that. A second feature (`… and (min-width: 40rem)`) narrows the
  * condition to part of the dark population, and the palette of a fraction is
  * not the palette. A media type other than `screen`/`all` (`print`, `speech`)
- * is the same narrowing by another door. `@supports` and `@layer` condition on
+ * beside the feature is the same narrowing by another door. `@supports` and `@layer` condition on
  * capability and cascade order, never on the OS setting. All of these keep
  * today's unconditional reading — folded into the base table — which is a
  * stated limit rather than a silent guess: the README's Scope section names
@@ -1593,8 +1613,7 @@ const CONTRAST_FEATURE = /\(\s*prefers-contrast\s*:\s*(more|less)\s*\)/i;
  * {@link colorSchemeOf}'s, unchanged: no comma list, no second feature (so
  * `… and (min-width: 40rem)` stays folded into the base), only the
  * `screen`/`all`/`only` media types. `(prefers-contrast: no-preference)` and
- * `custom` name no alternate palette and keep the unconditional reading, and
- * `forced-colors` is a separate decision this reader does not make. The two
+ * `custom` name no alternate palette and keep the unconditional reading. The
  * families never combine: a compound `(prefers-color-scheme: dark) and
  * (prefers-contrast: more)` has two features and is the documented not-taken
  * case.
@@ -1609,6 +1628,50 @@ function contrastOf(prelude: string): "contrast-more" | "contrast-less" | null {
   if (!m) return null;
   if (!MEDIA_SCHEME_PRELUDE.test(prelude.replace(feature, " "))) return null;
   return m[1]?.toLowerCase() === "more" ? "contrast-more" : "contrast-less";
+}
+
+/** `(forced-colors: active)`, whitespace- and case-insensitive. */
+const FORCED_COLORS_FEATURE = /\(\s*forced-colors\s*:\s*active\s*\)/i;
+
+/**
+ * `forced-colors` when an at-rule prelude conditions a palette on exactly the
+ * one feature `(forced-colors: active)`, `null` otherwise. The rule is
+ * {@link contrastOf}'s: no comma list, no second feature, only the
+ * `screen`/`all`/`only` media types. `(forced-colors: none)` is the author's
+ * ordinary palette restated and keeps the unconditional reading, like
+ * `no-preference`.
+ */
+function forcedColorsOf(prelude: string): "forced-colors" | null {
+  if (!/^@media\b/i.test(prelude)) return null;
+  if (findTopLevel(prelude, /^,/) !== -1) return null;
+  const groups = prelude.match(/\([^()]*\)/g) ?? [];
+  if (groups.length !== 1) return null;
+  const feature = groups[0] as string;
+  if (!FORCED_COLORS_FEATURE.test(feature)) return null;
+  if (!MEDIA_SCHEME_PRELUDE.test(prelude.replace(feature, " "))) return null;
+  return "forced-colors";
+}
+
+/**
+ * `print` when an at-rule prelude is exactly the media type `print` —
+ * `@media print`, case- and whitespace-insensitive — and `null` otherwise.
+ * A feature beside it (`print and (min-width: 40rem)`), a comma list
+ * (`print, (prefers-color-scheme: dark)`) or a second medium narrow or widen
+ * the condition and keep the unconditional reading.
+ */
+function printOf(prelude: string): "print" | null {
+  return /^@media\s+print$/i.test(prelude.trim()) ? "print" : null;
+}
+
+/**
+ * The preference family a palette condition belongs to. Conditions of one
+ * family nest (the inner wins); conditions of two families are a compound
+ * condition, which is not modelled.
+ */
+function familyOf(condition: PaletteCondition): string {
+  if (condition === "dark" || condition === "light") return "scheme";
+  if (condition === "contrast-more" || condition === "contrast-less") return "contrast";
+  return condition;
 }
 
 /**
@@ -1723,12 +1786,17 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
             // the one at-rule whose condition selects a palette, so the value
             // it names is carried onto the root scopes below and inherited by
             // everything nested inside, the nearest condition winning.
-            const ownCondition = colorSchemeOf(rawSelector) ?? contrastOf(rawSelector);
-            // A colour-scheme query inside a contrast one (or the reverse) is
-            // a compound condition, which is not modelled: neither value names
-            // the palette, so the block keeps the unconditional reading.
+            const ownCondition =
+              colorSchemeOf(rawSelector) ??
+              contrastOf(rawSelector) ??
+              printOf(rawSelector) ??
+              forcedColorsOf(rawSelector);
+            // A condition of one preference family inside a condition of
+            // another (colour scheme in contrast, print in forced-colors, …)
+            // is a compound condition, which is not modelled: neither value
+            // names the palette, so the block keeps the unconditional reading.
             const ownScheme =
-              ownCondition !== null && scheme !== null && ownCondition.startsWith("contrast") !== scheme.startsWith("contrast")
+              ownCondition !== null && scheme !== null && familyOf(ownCondition) !== familyOf(scheme)
                 ? null
                 : ownCondition;
             const crossFamily = ownScheme === null && ownCondition !== null;
@@ -1780,7 +1848,7 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
                     theme,
                     // The condition these declarations are live under is THIS
                     // at-rule — and only this at-rule: an enclosing
-                    // non-scheme condition (say `print` wrapping the
+                    // non-palette condition (say `min-width` wrapping the
                     // colour-scheme one) is not modelled, so carrying the
                     // outer context here would claim more than is known. Only
                     // a root scope carries it; only the resolver's root fold

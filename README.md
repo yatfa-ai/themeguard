@@ -198,8 +198,18 @@ The same rule reads the contrast preference: a single-feature `@media (prefers-c
 on `:root`, `html` or `:where(html)`. Before this reading the high-contrast values were folded into
 the base last-declaration-wins, which erased the base palette's collisions and ΔL\* collapses and left
 the high-contrast palette itself unaudited; now each is audited as its own palette beside `root`.
-`(prefers-contrast: no-preference)` and `custom` name no alternate palette and keep the folded reading,
-and `forced-colors` is not read.
+`(prefers-contrast: no-preference)` and `custom` name no alternate palette and keep the folded reading.
+
+Two more single-condition palettes are read the same way: a bare `@media print { :root { … } }` is a
+theme named `print`, and `@media (forced-colors: active) { :root { … } }` (also with `only`/`screen`/`all`)
+is a theme named `forced-colors`, flat or nested, on `:root`, `html` or `:where(html)`. Before this reading
+a print block's light values were folded into the base, which erased the screen palette's collisions, and
+a forced-colors block's system colours (`Canvas`, `CanvasText`) left every base token "unread". Because
+such blocks restate only a few tokens (a print block) or swap a few for system colours the browser then
+enforces (forced-colors), two judgements that read a theme's partial coverage as evidence are not applied
+to them: `family-consistency` does not fire on a `print` or `forced-colors` theme, and a `forced-colors`
+theme is not a witness that two names are *meant* to be equal (two names both `Canvas` there is the medium
+collapsing them). `(forced-colors: none)` keeps the folded reading.
 
 A class-based theme is a theme too. `.dark` or `.light` on a bare, `html`, `body` or `:root` subject —
 `.dark { … }`, `html.dark { … }`, `body.dark { … }`, `:root.dark { … }`, the way Tailwind's
@@ -253,12 +263,13 @@ the base tokens and at least three, or a `:root[attr=value]` restating at least 
 refusal, so a component override such as `[data-size=lg] { --pad: 2rem; }` never refuses.
 
 Deliberately not taken: a media prelude whose condition is more than the one feature — a comma list
-(an OR of conditions), a second feature (`… and (min-width: …)`), a non-screen type (`print`) — and
+(an OR of conditions), a second feature (`… and (min-width: …)`), a non-screen type beside a feature (`print and (min-width: …)`) — and
 `@supports`/`@layer` conditions all keep today's reading, folded into the base. A palette selected by
 *part* of a compound condition is not a palette of its own; modelling that honestly needs
 condition-aware tables, which this package does not pretend to have. That includes the compound
 `(prefers-color-scheme: dark) and (prefers-contrast: more)`, and a colour-scheme query nested inside a
-contrast one (or the reverse).
+contrast one (or the reverse) — likewise any two of the colour-scheme, contrast, `print` and
+`forced-colors` conditions nested in one another.
 
 Likewise not taken: the attribute operators other than `=` — `|=`, `~=`, `^=`, `$=`, `*=` — whose
 substring and list matches select a *set* of values, not one theme. `[data-theme|=dark]` and the like keep
@@ -1464,7 +1475,7 @@ facts and passes no judgement, the upper one judges those facts and nothing else
 
 | Module | What it answers |
 |---|---|
-| `src/parse.ts` | Which blocks declare custom properties, in which of the four shapes — `:root` (or the same base scope spelled on the document element itself: `html`, `:where(html)`, `:is(html)`), `[data-theme=…]`, `@theme` (a palette declaration at the lowest base rank; `@theme inline` is the alias layer), and a `prefers-color-scheme` or single-feature `prefers-contrast` `:root`/`html` block as its own theme — at which line, and every `var()` **use**, from every declaration rather than only the custom-property ones. |
+| `src/parse.ts` | Which blocks declare custom properties, in which of the four shapes — `:root` (or the same base scope spelled on the document element itself: `html`, `:where(html)`, `:is(html)`), `[data-theme=…]`, `@theme` (a palette declaration at the lowest base rank; `@theme inline` is the alias layer), and a `prefers-color-scheme`, single-feature `prefers-contrast`, bare `print` or `(forced-colors: active)` `:root`/`html` block as its own theme — at which line, and every `var()` **use**, from every declaration rather than only the custom-property ones. |
 | `src/resolve.ts` | What each property resolves to **per theme**, following `var()` chains — through embedded primary-position references (`1px solid var(--c)`) as well as whole-value ones, re-marking a walk that stopped at a compound value `cycle` when the value it stopped at references a loop MEMBER in that theme's view — iterated to a fixed point, so a dependent several hops out is reached too — and minting, names-only, the loops no walk closes (an all-compound loop never completes a circuit from any seed), so their members carry the same fact and rule 6 judges them beside every other loop. Whole-value `color-mix()` and `light-dark()` evaluate to the colour the theme view paints; a base palette written in `light-dark()` with no declared dark theme gains the implicit `dark` view (`implicitThemes`). Theme absence, translucency, unresolved references and cycles are each represented explicitly — none of them is an error and none is guessed at. |
 | `src/color.ts` | Colour parsing (hex 3/4/6/8, `rgb()`/`rgba()`, `hsl()`/`hsla()`, `oklch()`, `oklab()`, `lab()`, `lch()`, `hwb()`, `color(srgb …)`, bare HSL channel triples on token values, named colours and `transparent`, alpha throughout; non-sRGB forms clip per channel, no gamut mapping; `color-mix(in srgb | srgb-linear | oklab, …)` of readable operands, premultiplied), WCAG relative luminance, CIE L\*, contrast ratio, source-over compositing. |
 | `src/audit.ts` | `audit(resolved)` — the nine rules in one pass, returning findings tagged `collision`, `dead-token`, `scale-collapse`, `family-consistency`, `unresolved-reference`, `cycle-reference`, `duplicate-declaration`, `unresolved-import` or `theme-partial-token`, plus the per-theme coverage inventory. Passing `suppressions` moves caller-declared findings out of `findings` and the counts into a `suppressed` leg, and the entries that matched nothing onto `unmatchedSuppressions`. Passing `disabledRules` moves a whole rule's output out of the report's live legs — findings off `findings` and the counts onto `suppressedDisabled`, and (for `scale-collapse`, the one rule with a second channel) skipped pairs off `skipped` onto `skippedDisabled` — the project-level policy face, checked before the per-entry match, so an entry naming a disabled rule stays unmatched and the report can say why. Also publishes the suppression matcher's own halves — `matchesEntryIdentity`, `findingSiteCoordinates`, `findingLinesIn`, `siteLineCovers`, `closureOrigins` — and the two reads over a FINISHED report that diagnose an unmatched judgement without suppressing anything: `crossFileAims`, which says which site-scoped judgement would govern a live finding one `@import` edge away, and `themelessAims`, which says which `theme`-scoped judgement names a rule that reports no theme at all. |
