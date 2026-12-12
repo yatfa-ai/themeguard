@@ -91,6 +91,7 @@
  * is a false statement about the stylesheet rather than a judgement call.
  */
 
+import { parseTokenColor } from "./color.js";
 import { commentSpans } from "./comments.js";
 import type { IgnoreDirective } from "./directives.js";
 
@@ -834,6 +835,15 @@ function classThemeOf(rest: string, configured: readonly string[]): string | nul
  * A scope declaring only fresh names, or overriding a token or two, is a
  * component, not a palette variant, and never qualifies. The bar errs toward
  * silence: a variant too small to clear it audits as it always has.
+ *
+ * When the base palette is EMPTY (no `root`-kind scope declares a name) there
+ * is nothing to restate, so "restates the base" would be vacuously false for
+ * every candidate. The candidates are then measured against each other: a
+ * subject qualifies when at least {@link PALETTE_VARIANT_MIN_OVERLAP} of its
+ * colour-valued names are also declared as colours by a different candidate
+ * variant (`.theme-light` / `.theme-dark`). A lone class, a pair sharing fewer
+ * names, and sibling classes whose shared names are not colours
+ * (`.size-sm` / `.size-lg`) stay quiet. A non-empty base never takes this path.
  */
 export function unrecognisedClassTheme(scopes: readonly Scope[]): string | null {
   return unrecognisedClassThemes(scopes)[0] ?? null;
@@ -856,7 +866,8 @@ export function unrecognisedClassThemes(scopes: readonly Scope[]): string[] {
  * {@link unrecognisedAttributeThemes}: the subject names, in scope order and
  * deduplicated, of the `root`/`other` scopes `subjectOf` reads a name from that
  * restate at least half the base palette (and, for bare/html/body spellings,
- * at least {@link PALETTE_VARIANT_MIN_OVERLAP} of it).
+ * at least {@link PALETTE_VARIANT_MIN_OVERLAP} of it). With an empty base the
+ * candidates are measured against each other instead ({@link siblingPaletteThemes}).
  */
 function unrecognisedPaletteThemes(
   scopes: readonly Scope[],
@@ -864,6 +875,9 @@ function unrecognisedPaletteThemes(
 ): string[] {
   const found: string[] = [];
   const rootNames = basePaletteNames(scopes);
+  // No base palette to measure against: the base test below is vacuous (every
+  // overlap is 0), so candidates are measured against EACH OTHER instead.
+  if (rootNames.size === 0) return siblingPaletteThemes(scopes, subjectOf);
   for (const scope of scopes) {
     if (scope.kind !== "root" && scope.kind !== "other") continue;
     const name = subjectOf(scope.matchedSelector);
@@ -878,6 +892,55 @@ function unrecognisedPaletteThemes(
       !found.includes(name)
     )
       found.push(name);
+  }
+  return found;
+}
+
+/**
+ * The empty-base twin of the loop in {@link unrecognisedPaletteThemes}: when no
+ * `root`-kind scope declares any name there is no base palette to restate, so
+ * the candidates (the `root`/`other` scopes `subjectOf` reads a name from) are
+ * measured against each other. A subject qualifies when its scopes declare at
+ * least {@link PALETTE_VARIANT_MIN_OVERLAP} COLOUR-valued names (values
+ * {@link parseTokenColor} reads, so `--pad: 4px` never counts) that at least
+ * one DIFFERENT variant also declares as colours — two classes restating one
+ * palette (a variant is a class, or an attribute NAME plus VALUE, so
+ * `[data-skin=warm]` / `[data-skin=night]` are two). A lone variant has no sibling and never qualifies, nor does a pair
+ * sharing a name or two (`.btn-primary { --accent }` / `.btn-danger { --accent }`)
+ * or non-colour names (`.size-sm` / `.size-lg`). Subjects are returned in scope
+ * order, deduplicated.
+ */
+function siblingPaletteThemes(
+  scopes: readonly Scope[],
+  subjectOf: (selector: string) => string | null,
+): string[] {
+  // A candidate is a VARIANT, not a subject name: `[data-skin=warm]` and
+  // `[data-skin=night]` share the subject `data-skin` and differ by value, so
+  // the attribute's `[…]` text joins the key. A class has none, so
+  // `.theme-dark` and `html.theme-dark` stay one variant.
+  const variants = new Map<string, { name: string; colours: Set<string> }>();
+  for (const scope of scopes) {
+    if (scope.kind !== "root" && scope.kind !== "other") continue;
+    const name = subjectOf(scope.matchedSelector);
+    if (name === null) continue;
+    const bracket = scope.matchedSelector.match(/\[[^\]]*\]/)?.[0] ?? "";
+    const key = `${name}\0${bracket.replace(/[\s"']/g, "")}`;
+    let variant = variants.get(key);
+    if (variant === undefined) variants.set(key, (variant = { name, colours: new Set() }));
+    for (const d of scope.declarations) if (parseTokenColor(d.value) !== null) variant.colours.add(d.name);
+  }
+  const found: string[] = [];
+  for (const [key, variant] of variants) {
+    if (found.includes(variant.name)) continue;
+    for (const [otherKey, other] of variants) {
+      if (otherKey === key) continue;
+      let shared = 0;
+      for (const n of variant.colours) if (other.colours.has(n)) shared++;
+      if (shared >= PALETTE_VARIANT_MIN_OVERLAP) {
+        found.push(variant.name);
+        break;
+      }
+    }
   }
   return found;
 }
