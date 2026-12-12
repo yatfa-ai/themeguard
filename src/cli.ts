@@ -1288,7 +1288,7 @@ function auditStylesheet(
         : { fileBeyondConfigHome: true as const }),
     };
   });
-  const resolved = resolveStylesheet(sheet);
+  const resolved = resolveStylesheet(sheet, consumers === undefined ? {} : { consumers });
   const auditedStylesheet = resolve(path);
   const report = audit(resolved, {
     suppressions: [...scoped, ...(sheet.directives ?? [])],

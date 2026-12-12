@@ -344,8 +344,18 @@ A token is judged only if its value is a colour themeguard can place in sRGB. Re
   (`--background: 222 47% 11%`, the shadcn/ui and Tailwind v3 convention, consumed as
   `hsl(var(--background))`) — read as the `hsl()` of the same channels, so it reports exactly what
   `hsl(222 47% 11%)` would. Two percentages after a hue is unambiguous, so no wrapper is inferred from the
-  consumer. A bare `R G B` triple of three numbers is *not* guessed: it is left out and named as
-  `channel-triple` (below);
+  consumer. A bare `R G B` triple of three numbers is read only through wrapper evidence (next bullet);
+- a custom property holding a **bare `R G B` channel triple** — three numbers, space or comma separated,
+  optionally `/ <alpha>` (`--bg: 255 255 255` or `--bg: 255, 255, 255`, the Tailwind v3 / Bootstrap
+  convention) — read as the `rgb()` of the same channels when the stylesheet's own uses prove the wrapper:
+  the name has at least one `var()` use in the audited `@import` closure and *every* use is the sole leading
+  argument of `rgb()`/`rgba()` (`rgb(var(--bg))`, `rgb(var(--bg) / .9)`, `rgba(var(--bg), .9)`). Evidence is
+  per name across all themes. The config's `consumers` files add wrapper evidence too — a consumer's
+  `rgb(var(--bg) / <alpha-value>)` counts as an rgb use of `--bg` (for this and nothing else; `dead-token`
+  crediting is unchanged), and a consumer's non-rgb use of the name spoils it like a stylesheet's would.
+  Anything else stays unread and named as `channel-triple` (below): a bare `var(--bg)`, `hsl(var(--bg))`,
+  a use inside `calc()` / `color-mix()` operand position, a `var()` with a fallback, mixed evidence, a
+  triple nothing uses, or an alpha that is not a number (`<alpha-value>`);
 - `oklch()`, `oklab()`, `lab()`, `lch()` and `hwb()` in the space-separated `/ alpha` syntax, with
   percentage or number channels, the `none` keyword read as 0, and hue units `deg`/`grad`/`rad`/`turn`;
 - `color(srgb r g b)`, optionally `/ alpha`;
@@ -403,8 +413,9 @@ does not resolve to a colour, relative colour syntax (`oklch(from var(--x) l c h
 `oklab()` / `oklch()` call with a `var()` or `calc()` argument (`hsl(var(--h) 0% 13.3%)`, named
 `functional-color(var/calc)` — inventory only, the `var()` is not substituted), `color()` in any
 space other than `srgb` (`display-p3`, `rec2020`, …), system colours, `currentColor` and a bare
-three-number value such as `255 255 255` (the Tailwind v3 `rgb(var(--x) / <alpha-value>)` channel shape —
-ambiguous without the consumer's wrapper, so named as `channel-triple` rather than guessed). A token with
+three-number value such as `255 255 255` or `255, 255, 255` (the Tailwind v3 / Bootstrap `rgb(var(--x))`
+channel shape — read when every use of the token is an `rgb()`/`rgba()` wrapper, and otherwise, with no or
+mixed wrapper evidence, named as `channel-triple` rather than guessed). A token with
 such a value is classified `non-color` and is left out of the colour rules — but not silently: the
 report's counted **`unread-colors`** section names every such token (`--bg (light-dark) in theme
 "root", declared at line 2`), with a per-theme headline of how many tokens that is of the theme's
@@ -1569,7 +1580,7 @@ facts and passes no judgement, the upper one judges those facts and nothing else
 |---|---|
 | `src/parse.ts` | Which blocks declare custom properties, in which of the four shapes — `:root` (or the same base scope spelled on the document element itself: `html`, `:where(html)`, `:is(html)`), `[data-theme=…]`, `@theme` (a palette declaration at the lowest base rank; `@theme inline` is the alias layer), daisyUI v5's `@plugin "daisyui/theme"` palette block (as its `[data-theme="<name>"]` theme), and a `prefers-color-scheme`, single-feature `prefers-contrast`, bare `print` or `(forced-colors: active)` `:root`/`html` block as its own theme — at which line, and every `var()` **use**, from every declaration rather than only the custom-property ones. |
 | `src/resolve.ts` | What each property resolves to **per theme**, following `var()` chains — through embedded primary-position references (`1px solid var(--c)`) as well as whole-value ones, re-marking a walk that stopped at a compound value `cycle` when the value it stopped at references a loop MEMBER in that theme's view — iterated to a fixed point, so a dependent several hops out is reached too — and minting, names-only, the loops no walk closes (an all-compound loop never completes a circuit from any seed), so their members carry the same fact and rule 6 judges them beside every other loop. Whole-value `color-mix()` and `light-dark()` evaluate to the colour the theme view paints; a base palette written in `light-dark()` with no declared dark theme gains the implicit `dark` view (`implicitThemes`). Theme absence, translucency, unresolved references and cycles are each represented explicitly — none of them is an error and none is guessed at. |
-| `src/color.ts` | Colour parsing (hex 3/4/6/8, `rgb()`/`rgba()`, `hsl()`/`hsla()`, `oklch()`, `oklab()`, `lab()`, `lch()`, `hwb()`, `color(srgb …)`, bare HSL channel triples on token values, named colours and `transparent`, alpha throughout; non-sRGB forms clip per channel, no gamut mapping; `color-mix(in srgb | srgb-linear | oklab, …)` of readable operands, premultiplied), WCAG relative luminance, CIE L\*, contrast ratio, source-over compositing. |
+| `src/color.ts` | Colour parsing (hex 3/4/6/8, `rgb()`/`rgba()`, `hsl()`/`hsla()`, `oklch()`, `oklab()`, `lab()`, `lch()`, `hwb()`, `color(srgb …)`, bare HSL channel triples on token values, bare `R G B` channel triples read through their `rgb()`/`rgba()` wrapper evidence (`src/rgb-wrapper.ts`), named colours and `transparent`, alpha throughout; non-sRGB forms clip per channel, no gamut mapping; `color-mix(in srgb | srgb-linear | oklab, …)` of readable operands, premultiplied), WCAG relative luminance, CIE L\*, contrast ratio, source-over compositing. |
 | `src/audit.ts` | `audit(resolved)` — the nine rules in one pass, returning findings tagged `collision`, `dead-token`, `scale-collapse`, `family-consistency`, `unresolved-reference`, `cycle-reference`, `duplicate-declaration`, `unresolved-import` or `theme-partial-token`, plus the per-theme coverage inventory. Passing `suppressions` moves caller-declared findings out of `findings` and the counts into a `suppressed` leg, and the entries that matched nothing onto `unmatchedSuppressions`. Passing `disabledRules` moves a whole rule's output out of the report's live legs — findings off `findings` and the counts onto `suppressedDisabled`, and (for `scale-collapse`, the one rule with a second channel) skipped pairs off `skipped` onto `skippedDisabled` — the project-level policy face, checked before the per-entry match, so an entry naming a disabled rule stays unmatched and the report can say why. Also publishes the suppression matcher's own halves — `matchesEntryIdentity`, `findingSiteCoordinates`, `findingLinesIn`, `siteLineCovers`, `closureOrigins` — and the two reads over a FINISHED report that diagnose an unmatched judgement without suppressing anything: `crossFileAims`, which says which site-scoped judgement would govern a live finding one `@import` edge away, and `themelessAims`, which says which `theme`-scoped judgement names a rule that reports no theme at all. |
 | `src/config.ts` | `themeguard.config.json` — optional, discovered at or above the stylesheet (nearest ancestor wins; a config beside the stylesheet is the first hop). Parses and validates the `suppress` entries (strictly: an unhonourable config is an error naming the entry, never a silent skip) and the `suppress-rule` policy — an array of rule ids to turn off whole, validated against the same rule-id list the entries' `rule` field names, an unknown id an error naming the element — into the structured declarations `audit()` filters a finished report by. Also validates the shape of the `consumers` and `exclude` keys. |
 | `src/consumers.ts` | `readConsumers` — reads the files the config's `consumers` key names (files, or directories walked like stylesheet discovery) as text and returns the distinct `var(--name` names each uses, which `audit()` counts as uses for `dead-token` only; a missing or unreadable path is a `ConfigError` naming the element. |

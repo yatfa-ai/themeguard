@@ -158,8 +158,9 @@ const HSL_TRIPLE = new RegExp(
  * `hsl(var(--background))`) — as the colour `hsl(<same channels>)` would be.
  *
  * Only that shape is read. Two percentages after a hue is unambiguous; a bare
- * `R G B` triple of three numbers is NOT guessed (see `channel-triple` in the
- * unread-colors inventory). This is deliberately separate from
+ * `R G B` triple of three numbers is NOT guessed here: it is read through the
+ * wrapper evidence of its own uses ({@link parseRgbTriple}), and named as
+ * `channel-triple` in the unread-colors inventory when no such evidence exists. This is deliberately separate from
  * {@link parseColor}: a bare triple is a *token* value, never a colour in
  * `color-mix()` operand position or anywhere else a CSS colour is required.
  */
@@ -168,6 +169,41 @@ export function parseHslTriple(value: string | null | undefined): Color | null {
   const m = value.trim().match(HSL_TRIPLE);
   if (!m) return null;
   return parseHsl(m[4] === undefined ? `${m[1]} ${m[2]} ${m[3]}` : `${m[1]} ${m[2]} ${m[3]} / ${m[4]}`);
+}
+
+/**
+ * A bare three-number channel triple — `255 255 255` (space) or `255, 255, 255`
+ * (comma), with an optional ` / <alpha>` — the Tailwind v3 / Bootstrap shape
+ * consumed as `rgb(var(--x))`, `rgb(var(--x) / a)` or `rgba(var(--x), a)`.
+ * Shared by the colour reader ({@link parseRgbTriple}) and the unread-colors
+ * inventory that names the triples nothing wrapped. Capture groups 1-3 are the
+ * channels, 4 the alpha.
+ */
+export const RGB_TRIPLE = new RegExp(
+  String.raw`^(?:(${NUMBER_SOURCE})\s+(${NUMBER_SOURCE})\s+(${NUMBER_SOURCE})|(${NUMBER_SOURCE})\s*,\s*(${NUMBER_SOURCE})\s*,\s*(${NUMBER_SOURCE}))(?:\s*\/\s*(\S+))?$`,
+);
+
+/**
+ * Read a custom-property value that is exactly a bare `R G B` channel triple
+ * (space or comma separated, optional ` / <alpha>`) as the colour
+ * `rgb(<same channels>)` would be.
+ *
+ * Unlike {@link parseHslTriple} this shape is NOT self-describing — three bare
+ * numbers are an R G B triple only because of the wrapper that consumes them —
+ * so nothing here decides WHETHER to read a token: the resolver calls this only
+ * for a name whose every use in the audited closure is an `rgb()`/`rgba()`
+ * wrapper. Deliberately separate from {@link parseColor} and
+ * {@link parseTokenColor}: a bare triple is a token-value shape, never a colour
+ * in `color-mix()` operand position or anywhere else a CSS colour is required.
+ * An alpha the colour parser cannot read (`/ <alpha-value>`) leaves it null.
+ */
+export function parseRgbTriple(value: string | null | undefined): Color | null {
+  if (value === null || value === undefined) return null;
+  const m = value.trim().match(RGB_TRIPLE);
+  if (!m) return null;
+  const [r, g, b] = m[1] !== undefined ? [m[1], m[2], m[3]] : [m[4], m[5], m[6]];
+  const alpha = m[7];
+  return parseColor(alpha === undefined ? `rgb(${r} ${g} ${b})` : `rgb(${r} ${g} ${b} / ${alpha})`);
 }
 
 /** {@link parseColor}, else a bare HSL channel triple ({@link parseHslTriple}). */

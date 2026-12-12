@@ -83,7 +83,9 @@
  *                        completion so the loop's dependents resolve too.
  */
 
-import { parseTokenColor, isTranslucent, toCss, colorMixParts, lightDarkParts, type Color } from "./color.js";
+import type { ConsumerSource } from "./consumers.js";
+import { rgbWrappedNames } from "./rgb-wrapper.js";
+import { parseTokenColor, parseRgbTriple, isTranslucent, toCss, colorMixParts, lightDarkParts, type Color } from "./color.js";
 import {
   parseStylesheet,
   registeredInitialValues,
@@ -499,8 +501,25 @@ function tableFor(scopes: readonly Scope[]): Map<string, TableEntry> {
   return map;
 }
 
+/** Optional evidence the resolver reads beyond the stylesheet itself. */
+export interface ResolveOptions {
+  /**
+   * The config's `consumers` files, already read. They contribute wrapper
+   * evidence for bare `R G B` triples (`rgb(var(--x) / <alpha-value>)`) and
+   * nothing else here.
+   */
+  readonly consumers?: readonly ConsumerSource[];
+}
+
 /** Resolve a parsed stylesheet into per-theme token tables. */
-export function resolveStylesheet(sheet: Stylesheet): ResolvedStylesheet {
+export function resolveStylesheet(
+  sheet: Stylesheet,
+  options: ResolveOptions = {},
+): ResolvedStylesheet {
+  // Names whose every use is an `rgb()`/`rgba()` wrapper: a bare `R G B` value
+  // for one of them is read as `rgb(R G B)` (see rgb-wrapper.ts). Computed from
+  // the closure's own references, plus the `consumers` files when given.
+  const rgbWrapped = rgbWrappedNames(sheet.references, options.consumers);
   const rootScopes = sheet.scopes.filter((s) => s.kind === "root");
   const inlineScopes = sheet.scopes.filter((s) => s.kind === "theme-inline");
   const themeScopes = sheet.scopes.filter((s) => s.kind === "theme");
@@ -786,14 +805,27 @@ export function resolveStylesheet(sheet: Stylesheet): ResolvedStylesheet {
         found.value,
         theme,
       );
-      const color = kind === "color" ? parseTokenColor(resolvedValue as string) : null;
+      let color = kind === "color" ? parseTokenColor(resolvedValue as string) : null;
+      let tokenKind = kind;
+      // A bare R G B triple is a colour only through its wrapper. When every
+      // use of THIS name is an rgb()/rgba() wrapper the triple is read as that
+      // colour; any other evidence leaves it `non-color`, named by the
+      // unread-colors inventory. The walk above is untouched, so a triple is
+      // never a colour in `color-mix()` operand position.
+      if (kind === "non-color" && resolvedValue !== null && rgbWrapped.has(name)) {
+        const triple = parseRgbTriple(resolvedValue);
+        if (triple !== null) {
+          color = triple;
+          tokenKind = "color";
+        }
+      }
       tokens.push({
         name,
         theme,
         origin: found.origin,
         declaredValue: found.value,
         resolvedValue,
-        kind,
+        kind: tokenKind,
         color,
         translucent: color !== null && isTranslucent(color),
         chain,
