@@ -1421,13 +1421,30 @@ function classifyOne(
   const found: { kind: Exclude<ScopeKind, "other">; theme: string | null; matched: string; baseRank?: number }[] = [];
   const themeMatch = rest.match(recognition.attributeTheme);
   const classTheme = classThemeOf(blankStrings(rest), recognition.classes);
+  const argFound = args.flatMap((arg) =>
+    classifyOne(arg, recognition, solo && pureGrouping, groupRank, scheme).map((f) => ({
+      ...f,
+      matched: arg,
+    })),
+  );
+  // A theme witness (class, attribute or negation) sitting on the same compound
+  // as a NON-pure grouping narrows the compound to that theme: the grouping
+  // either carries the witness (`:root:is(.dark)`, `:root:where([data-theme=…])`)
+  // or is the zero-specificity wrapper around the carrier element
+  // (`:where(:root)[data-theme=dark]`, `:is(:root, html)[data-theme=dark]`),
+  // exactly as `:root.dark` / `:root[data-theme=dark]` read. Neither spelling
+  // is ALSO the base. A pure grouping (`:is(:root, [data-theme=dark])`) is a
+  // selector list in disguise and keeps both reads; a grouping with no theme
+  // witness anywhere (`:root:is(.sidebar-open)`) keeps today's reading too.
+  const argsOpenTheme = !pureGrouping && argFound.some((f) => f.kind === "theme");
+  const ownWitness = themeMatch !== null || classTheme !== null;
   if (themeMatch) found.push({ kind: "theme", theme: themeMatch[1].trim(), matched: raw });
   // BEFORE the `:root` test: `:root.dark` is the dark scope, not the base.
   else if (classTheme) found.push({ kind: "theme", theme: classTheme, matched: raw });
   // And before it too: `body:not(.light)` under the scheme block is the scheme's
   // theme scope, not the base (`negatedBody` implies `scheme` is a name).
   else if (negatedBody) found.push({ kind: "theme", theme: scheme as string, matched: raw });
-  else if (/:root\b/.test(blankStrings(rest)) || bareHtml || bareHost || negatedHtml)
+  else if ((/:root\b/.test(blankStrings(rest)) && !argsOpenTheme) || bareHtml || bareHost || negatedHtml)
     found.push({
       kind: "root",
       theme: null,
@@ -1437,13 +1454,12 @@ function classifyOne(
         (bareHtml ? BASE_RANK_ELEMENT : bareHost ? BASE_RANK_HOST : BASE_RANK_ROOT),
     });
 
-  for (const arg of args)
-    found.push(
-      ...classifyOne(arg, recognition, solo && pureGrouping, groupRank, scheme).map((f) => ({
-        ...f,
-        matched: arg,
-      })),
-    );
+  for (const f of argFound) {
+    // The grouping's `:root` argument only names the carrier of the witness
+    // written beside it, so it files no base scope.
+    if (!pureGrouping && ownWitness && f.kind === "root") continue;
+    found.push(f);
+  }
   return found;
 }
 
