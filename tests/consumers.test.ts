@@ -155,7 +155,7 @@ describe("consumers: validation", () => {
   });
 
   it("names the key in the unknown-key sentence", () => {
-    expect(() => parseConfigDocument(`{"nope": 1}`, "c.json")).toThrow(/"themeAttributes" or "consumers"/);
+    expect(() => parseConfigDocument(`{"nope": 1}`, "c.json")).toThrow(/"themeAttributes", "consumers" or "exclude"/);
   });
 
   it("parses an absent key as undefined and an empty array as present", () => {

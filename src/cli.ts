@@ -255,6 +255,11 @@
  * to before. It is not printed when the run ends early with exit 2. `--github`
  * stays prose-only on stderr: no annotation without a line.
  *
+ * The config's `exclude` key has the same shape one record later: when a
+ * directory argument pruned files, a FINAL line `{"excluded":[{"path":…,
+ * "by":…}]}` (path order, uncapped; `by` is the `exclude` element as spelled)
+ * follows `skippedComponents`, printed only when something was pruned.
+ *
  * ── `--github`: annotations beside the number (0.1.36) ─────────────────────
  * The second renderer. With `--github`, stdout carries one GitHub workflow
  * command per site of each UNSUPPRESSED finding — `::warning file=…,line=…,
@@ -344,6 +349,7 @@ import {
 import {
   CONFIG_FILENAME,
   ConfigError,
+  configPathAtOrAbove,
   configPathFor,
   readConfigDocument,
   type ConfigDocument,
@@ -351,7 +357,14 @@ import {
 } from "./config.js";
 import { readConsumers, type ConsumerSource } from "./consumers.js";
 import { DirectiveError } from "./directives.js";
-import { discoverCss, foldPartials, isDirectory, type SkippedComponent } from "./discover.js";
+import {
+  discoverCss,
+  foldPartials,
+  isDirectory,
+  type ExcludedFile,
+  type ExcludePath,
+  type SkippedComponent,
+} from "./discover.js";
 import { loadStylesheet, StyleBlockError } from "./load.js";
 import { resolveStylesheet } from "./resolve.js";
 import type { TokenKind } from "./resolve.js";
@@ -847,7 +860,7 @@ export function runCli(args: readonly string[], io: CliIo): number {
 
   const expansion = expandDirectories(paths, io);
   if (expansion === null) return EXIT_ERROR;
-  const { targets, skipped: skippedComponents } = expansion;
+  const { targets, skipped: skippedComponents, excluded } = expansion;
 
   const collected: CollectedReport[] = [];
   const collect = suppressEntries ? (item: CollectedReport) => collected.push(item) : undefined;
@@ -869,6 +882,12 @@ export function runCli(args: readonly string[], io: CliIo): number {
   // run that skipped nothing is byte-identical to before.
   if (json && skippedComponents.length > 0) {
     io.out(JSON.stringify({ skippedComponents: skippedComponents.map(({ path, kinds }) => ({ path, kinds })) }));
+  }
+
+  // The config's `exclude`, likewise: the files discovery pruned, ONE trailing
+  // record after `skippedComponents`, printed only when a file was pruned.
+  if (json && excluded.length > 0) {
+    io.out(JSON.stringify({ excluded: excluded.map(({ path, by }) => ({ path, by })) }));
   }
 
   // `--suppress-entries`: the document is emitted only once EVERY stylesheet
@@ -902,29 +921,48 @@ const SKIPPED_LIST_CAP = 20;
  * skipped (no CSS `<style>` block) are counted in one note on `io.err`, then
  * named one per line (preprocessor ones first, capped at
  * {@link SKIPPED_LIST_CAP} with `and N more`), and returned so `--json` can
- * emit them as a trailing `skippedComponents` record.
+ * emit them as a trailing `skippedComponents` record. Files the nearest config's
+ * `exclude` pruned from discovery are counted in a note of their own
+ * ({@link reportExcluded}) and returned for the trailing `excluded` record.
  */
 function expandDirectories(
   paths: readonly string[],
   io: CliIo,
-): { targets: string[]; skipped: SkippedComponent[] } | null {
-  if (!paths.some(isDirectory)) return { targets: [...paths], skipped: [] };
+): { targets: string[]; skipped: SkippedComponent[]; excluded: ExcludedFile[] } | null {
+  if (!paths.some(isDirectory)) return { targets: [...paths], skipped: [], excluded: [] };
 
   const explicit = new Set(paths.filter((p) => !isDirectory(p)).map((p) => resolve(p)));
   const discovered: string[] = [];
   const perPath = new Map<number, string[]>();
   const skippedComponents = new Map<string, SkippedComponent>();
+  // The config's `exclude`: every element any directory argument's config named
+  // (label -> the files it pruned), and the pruned files themselves, once each.
+  const excludeCounts = new Map<string, Set<string>>();
+  const excludedFiles = new Map<string, ExcludedFile>();
   for (const [index, path] of paths.entries()) {
     if (!isDirectory(path)) continue;
     let files: string[];
     try {
-      const found = discoverCss(path);
+      // The config consulted is the nearest at or above the DIRECTORY ARGUMENT
+      // (not each stylesheet's own): discovery runs before any file is read.
+      const exclude = excludesFor(path);
+      for (const e of exclude) if (!excludeCounts.has(e.label)) excludeCounts.set(e.label, new Set());
+      const found = discoverCss(path, exclude);
       files = found.files;
+      for (const f of found.excluded) {
+        const abs = resolve(f.path);
+        excludeCounts.get(f.by)?.add(abs);
+        if (!excludedFiles.has(abs)) excludedFiles.set(abs, f);
+      }
       for (const s of found.skipped) {
         const abs = resolve(s.path);
         if (!skippedComponents.has(abs)) skippedComponents.set(abs, s);
       }
     } catch (error) {
+      if (error instanceof ConfigError) {
+        io.err(`themeguard: ${error.message}`);
+        return null;
+      }
       // A directory the walk cannot read (permissions, removed mid-walk) is a
       // tool failure, not a finding: exit 2, never the findings code.
       const reason = error instanceof Error ? error.message : String(error);
@@ -932,6 +970,8 @@ function expandDirectories(
       return null;
     }
     if (files.length === 0) {
+      // Everything may have been excluded: say so before the usage error.
+      reportExcluded(io, excludeCounts, excludedFiles, explicit);
       io.err(`themeguard: no *.css or component (.vue/.svelte/.astro) files with a CSS <style> block found in ${path}`);
       return null;
     }
@@ -967,6 +1007,8 @@ function expandDirectories(
     if (skipped.length > SKIPPED_LIST_CAP) io.err(`  and ${skipped.length - SKIPPED_LIST_CAP} more`);
   }
 
+  reportExcluded(io, excludeCounts, excludedFiles, explicit);
+
   const { entries, folded } = foldPartials(discovered);
   if (folded > 0) {
     io.err(
@@ -992,7 +1034,46 @@ function expandDirectories(
       }
     }
   }
-  return { targets, skipped };
+  const excluded = [...excludedFiles]
+    .filter(([abs]) => !explicit.has(abs))
+    .map(([, f]) => f);
+  return { targets, skipped, excluded };
+}
+
+/**
+ * The `exclude` elements the config governing the directory argument `dir`
+ * names, resolved against that config's directory (the base `consumers` and
+ * `suppress[].file` use). `[]` when no config governs it or it has no `exclude`
+ * key — the byte-identical case. A malformed config throws {@link ConfigError}.
+ */
+function excludesFor(dir: string): ExcludePath[] {
+  const configPath = configPathAtOrAbove(dir);
+  if (configPath === null) return [];
+  const elements = readConfigDocument(configPath)?.exclude ?? [];
+  const base = dirname(configPath);
+  return elements.map((label) => ({ label, path: resolve(base, label) }));
+}
+
+/**
+ * The directory-run note for the config's `exclude`: how many files were
+ * pruned, then one line per configured element with its own count — a typo'd
+ * path reads `excluded: dists (0 files)`, so it cannot silently exclude
+ * nothing. Printed only when a config named an element; a file NAMED on the
+ * command line is audited, so it is not counted as pruned.
+ */
+function reportExcluded(
+  io: CliIo,
+  counts: ReadonlyMap<string, ReadonlySet<string>>,
+  files: ReadonlyMap<string, ExcludedFile>,
+  explicit: ReadonlySet<string>,
+): void {
+  if (counts.size === 0) return;
+  const plural = (n: number): string => `${n} ${n === 1 ? "file" : "files"}`;
+  const countOf = (label: string): number =>
+    [...(counts.get(label) ?? [])].filter((abs) => !explicit.has(abs)).length;
+  const total = [...files.keys()].filter((abs) => !explicit.has(abs)).length;
+  io.err(`themeguard: ${plural(total)} excluded by "exclude" in themeguard.config.json`);
+  for (const label of counts.keys()) io.err(`  excluded: ${label} (${plural(countOf(label))})`);
 }
 
 /**
