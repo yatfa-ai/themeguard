@@ -243,7 +243,10 @@ such class and this key, rather than report success on a half-read palette; a
 stylesheet with no palette variant in any class audits exactly as before, configured or not. A
 "palette variant" is a class that restates the base palette — at least half of the base tokens, and at
 least three — so a component overriding a token or two (`.card-compact { --radius: 2px; }`) is
-ordinary and never refuses.
+ordinary and never refuses. With no `:root` base to restate, the classes (or attribute values) are
+measured against each other instead: one that shares at least three colour-valued token names with a
+sibling (`.theme-light` / `.theme-dark`, `[data-skin=warm]` / `[data-skin=night]`) is a palette variant and refuses
+the same way, while a lone class or siblings sharing only lengths and sizes stay quiet.
 
 One boundary is refused rather than merely documented: a palette restated on `body` BENEATH a
 recognised theme — `.dark body { … }`, `html.dark body { … }`, `[data-theme=dark] > body { … }`, a
