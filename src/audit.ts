@@ -25,7 +25,7 @@
  * | `family-consistency` | a theme inherits a token whose family its own declarations tune | `rules/coverage.ts` |
  * | `unresolved-reference` | a `var()` names a property no scope declares | `rules/unresolved-reference.ts` |
  * | `cycle-reference` | a `var()` chain returns to a name already on it | `rules/cycle-reference.ts` |
- * | `duplicate-declaration` | one name is declared twice in one scope with differing values | `rules/duplicate-declaration.ts` |
+ * | `duplicate-declaration` | one name is declared twice in one scope — or in a media and a named-selector spelling of one theme — with differing values | `rules/duplicate-declaration.ts` |
  * | `unresolved-import` | a relative `@import` edge the loader could not follow | `rules/unresolved-import.ts` |
  * | `theme-partial-token` | a token one theme declares never reaches a view whose chains break on it | `rules/theme-partial-token.ts` |
  *
