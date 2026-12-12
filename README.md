@@ -143,7 +143,16 @@ Tailwind v4's two `@theme` forms are different things and are read differently:
 
 Naming a `.vue`, `.svelte`, `.astro`, `.html` or `.htm` file audits the CSS inside its `<style>` blocks
 (any attributes — `scoped`, `lang="css"`, `media`, `is:global`), reported at the file's own line and
-column numbers; an `@import` inside a block resolves relative to the host file. A block that is not CSS
+column numbers; an `@import` inside a block resolves relative to the host file. A `media` attribute
+that names one palette condition — `<style media="(prefers-color-scheme: dark)">`, likewise `print`,
+`(forced-colors: active)` and `(prefers-contrast: more|less)` — is honoured exactly like the `@media`
+rule: the block is read as the same rules inside that `@media`, so its `:root` palette is that theme and
+no longer replaces the base. Any other `media` value (`screen`, `(min-width: 600px)`, a query list or a
+second feature) keeps the unconditional reading, and so does a media-carrying block that holds an
+`@import` or is never closed. The same holds for an `@import` suffix:
+`@import "dark.css" (prefers-color-scheme: dark);` (also `url(…)`, with or without `layer` / `supports()`)
+reads the followed file as inside that `@media`, and a file it imports in turn inherits the condition;
+`@import "x.css" screen;` still folds unconditionally. `<link media>` is not read. A block that is not CSS
 (`lang="scss"`, `sass`, `less`, `stylus`, `styl`, or a `type` other than `text/css`) is not parsed — a
 notice on stderr says so — and a host file with no CSS `<style>` block at all (none, or only
 preprocessor blocks) exits 2 with a named diagnostic rather than a green "No findings.". A directory
