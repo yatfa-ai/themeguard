@@ -138,9 +138,11 @@ import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
 import { DirectiveError, scanIgnoreDirectives, type IgnoreDirective } from "./directives.js";
 import {
   descendantPaletteThemes,
+  operatorAttributePalettes,
   rootStatePaletteSelectors,
   parseStylesheet,
   combineConditions,
+  type OperatorAttributePalette,
   type PaletteCondition,
   type Scope,
   type Stylesheet,
@@ -296,6 +298,29 @@ function rootStatePaletteError(selectors: readonly string[], path: string): Conf
   return new LoaderRefusalError(
     path,
     `a palette written on :root under a state: ${selectors.join(", ")} — themeguard reads :root as the base scope, so this palette is folded into the base and was not audited — write it on a recognised spelling (\`:root.dark\`, \`[data-theme=dark]\`, or a \`prefers-color-scheme\` block).`,
+  );
+}
+
+/**
+ * The refusal for a full palette written under an attribute OPERATOR other
+ * than `=` (`[data-theme^="dark"]`, `:root[data-mode~=dark]`): themeguard does
+ * not read those as themes (they select a set of values), so the palette is
+ * either dropped from every theme table or, on `:root`, folded last-wins into
+ * the base — never audited.
+ */
+function operatorAttributePaletteError(
+  palettes: readonly OperatorAttributePalette[],
+  path: string,
+): ConfigError {
+  const listed = palettes.map((p) => (p.origin === undefined ? p.selector : `${p.selector} (in ${p.origin})`)).join(", ");
+  const spelled = [
+    ...new Set(
+      palettes.flatMap((p) => p.attributes.filter((a) => a.operator !== "=").map((a) => `${a.operator} on ${a.name}`)),
+    ),
+  ].join(", ");
+  return new LoaderRefusalError(
+    path,
+    `a palette written under an attribute operator other than =: ${listed} (${spelled}) — themeguard reads only [attr=value] as a theme, since the other operators select a set of values, so this palette was not audited — rewrite it as one block per value with = (\`[data-theme="dark"]\`), or name an unrecognised attribute in themeguard.config.json: {"themeAttributes": [...]}.`,
   );
 }
 
@@ -556,6 +581,12 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
   const stateful = rootStatePaletteSelectors(sheet.scopes);
   if (stateful.length > 0) {
     throw rootStatePaletteError(stateful, configPath);
+  }
+  // A full palette under an attribute operator other than `=` is neither read
+  // as a theme nor (for `:root[…]`) kept out of the base; refused at the same bar.
+  const operatorPalettes = operatorAttributePalettes(sheet.scopes);
+  if (operatorPalettes.length > 0) {
+    throw operatorAttributePaletteError(operatorPalettes, configPath);
   }
   return sheet;
 }

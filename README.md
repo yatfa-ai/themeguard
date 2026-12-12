@@ -293,6 +293,17 @@ recognised spelling (`:root.dark`, `[data-theme=dark]`, or a `prefers-color-sche
 conditional override (`:root:has(#dark:checked) { --accent: red; }`), negation-only spellings
 (`:root:not(.dark)`) and a second plain `:root` block keep today's reading.
 
+Likewise refused: a full palette written under an attribute selector with an operator other than `=` —
+`[data-theme^="dark"]`, `[data-theme*=dark]`, `:root[data-theme~=dark]`, an unconfigured
+`[data-mode~="dark"]` (`~= ^= $= *= |=`, case flag allowed). Those are not read as themes (below), so a
+bare block never reaches a theme table and a `:root[…]` block folds last-wins into the base: either way
+the palette goes unaudited. Once such a bare, `html` or `body` block restates at least half of the base
+palette (and at least three of its names), or a `:root[…]` block restates at least half — the same bar
+again — themeguard exits 2 naming the selector, the operator and the attribute (and, for an imported
+file, the file); rewrite it as one block per value with `=` (`[data-theme="dark"]`), or name an
+unrecognised attribute in `themeAttributes`. Smaller blocks (`[class*="btn-"] { --pad: 2rem; }`,
+`[data-size^="l"] { … }`) keep today's reading.
+
 The attribute form is recognised under two built-in attribute names, `data-theme` and Bootstrap 5.3's
 `data-bs-theme` (`[data-bs-theme=dark]`, quoted or not): the theme is the attribute value, so `light` /
 `dark` land in the same tables whichever spelling is used, and a compound subject such as
@@ -321,7 +332,8 @@ contrast one (or the reverse) — likewise any two of the colour-scheme, contras
 
 Likewise not taken: the attribute operators other than `=` — `|=`, `~=`, `^=`, `$=`, `*=` — whose
 substring and list matches select a *set* of values, not one theme. `[data-theme|=dark]` and the like keep
-today's reading (not a theme); the `=` operator's optional `i`/`s` flag is read (see "Naming your attribute
+today's reading (not a theme) — but a full palette written under one of them is refused, not read (see the
+operator-attribute refusal above); the `=` operator's optional `i`/`s` flag is read (see "Naming your attribute
 themes").
 
 **`@scope`.** Inside `@scope (<root>) { … }` the selectors `:scope` and `&` denote the root, and declarations

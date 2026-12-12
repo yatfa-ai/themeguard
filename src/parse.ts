@@ -1139,6 +1139,7 @@ function basePaletteNames(scopes: readonly Scope[], excludeStateConditioned = fa
     if (excludeStateConditioned && rootStateConditioned(scope.matchedSelector)) continue;
     if (classThemeSubject(scope.matchedSelector) !== null) continue;
     if (attributeThemeSubject(scope.matchedSelector) !== null) continue;
+    if (operatorAttributeSubject(scope.matchedSelector) !== null) continue;
     for (const d of scope.declarations) names.add(d.name);
   }
   return names;
@@ -1182,6 +1183,90 @@ export function unrecognisedAttributeThemes(scopes: readonly Scope[]): string[] 
   for (const subject of unrecognisedPaletteThemes(scopes, attributeThemeSubject))
     for (const name of subject.split(COMPOUND_NAME_SEPARATOR)) if (!names.includes(name)) names.push(name);
   return names;
+}
+
+/**
+ * One palette written under an attribute OPERATOR other than `=`
+ * ({@link operatorAttributePalettes}): the selector as written (whitespace
+ * normalised) and each attribute with the operator it was spelled with.
+ */
+export interface OperatorAttributePalette {
+  readonly selector: string;
+  readonly attributes: readonly { readonly name: string; readonly operator: string }[];
+  /** The imported file the block was written in ({@link Scope.origin}); absent for the entry file. */
+  readonly origin?: string;
+}
+
+/**
+ * EVERY block, in scope order and deduplicated by selector and file, that writes a
+ * restated palette under an attribute selector spelled with an operator other
+ * than `=` — `[data-theme^="dark"]`, `:root[data-theme*=dark]`,
+ * `[data-mode~="dark"]`, `|=`, `$=` — at the palette-variant bar the
+ * unnamed-class and unnamed-attribute refusals use; `[]` when none qualifies.
+ *
+ * Those operators select a SET of values, not one theme, so they are
+ * deliberately not read as themes (kind `other`, theme `null`; a `:root`-
+ * prefixed one folds into the base last-wins). Refusing is deliberately NOT
+ * reading: it only stops the audit calling a palette it never read a pass.
+ *
+ * A scope qualifies when its subject is a single compound of bare, `html`,
+ * `body` or `:root` carrying only `[attr<op>value]` attributes (the `i`/`s`
+ * case flag allowed), at least one with a non-`=` operator, and it restates
+ * the base palette at the same bar {@link unrecognisedAttributeThemes} uses:
+ * at least half of its names, plus {@link PALETTE_VARIANT_MIN_OVERLAP} of them
+ * unless the scope is `root`-kind. A sheet with an empty base never qualifies.
+ */
+export function operatorAttributePalettes(scopes: readonly Scope[]): OperatorAttributePalette[] {
+  const found: OperatorAttributePalette[] = [];
+  const baseNames = basePaletteNames(scopes);
+  if (baseNames.size === 0) return found;
+  for (const scope of scopes) {
+    if (scope.kind !== "root" && scope.kind !== "other") continue;
+    const restated = restatedBaseCount(scope, baseNames);
+    if (restated === 0) continue;
+    if (scope.kind !== "root" && restated < PALETTE_VARIANT_MIN_OVERLAP) continue;
+    // A selector list opens one scope; each member is read on its own.
+    for (const member of splitSelectorList(scope.matchedSelector)) {
+      const attributes = operatorAttributeSubject(member);
+      if (attributes === null) continue;
+      const selector = member.replace(/\s+/g, " ").trim();
+      if (!found.some((f) => f.selector === selector && f.origin === scope.origin))
+        found.push({ selector, attributes, ...(scope.origin !== undefined ? { origin: scope.origin } : {}) });
+    }
+  }
+  return found;
+}
+
+/**
+ * The attributes of a selector whose subject is one or more `[name<op>value]`
+ * on a bare, `html`, `body` or `:root` subject — at least one with an operator
+ * other than `=` — or `null`: the operator twin of {@link attributeThemeSubject},
+ * run with the same preprocessing. Pure-`=` subjects are that function's.
+ */
+function operatorAttributeSubject(
+  selector: string,
+): { readonly name: string; readonly operator: string }[] | null {
+  const raw = selector.trim();
+  const compounds = splitCombinators(raw);
+  if (compounds.length !== 1) return null;
+  const hostContext = hostContextArgument(compounds[0]);
+  if (hostContext !== null) return operatorAttributeSubject(hostContext);
+  const subject = stripNegations(compounds[0]);
+  const { rest: grouped } = extractMatchesAny(subject);
+  const rest = blankStrings(stripFunctionalArgs(grouped));
+  const attributes = rest.match(/\[[^\]]*\]/g) ?? [];
+  if (attributes.length === 0) return null;
+  const parsed: { name: string; operator: string }[] = [];
+  for (const attribute of attributes) {
+    const m = attribute.match(
+      new RegExp(`^\\[\\s*([\\w-]+)\\s*([~^$*|]?=)\\s*["']?[^"'\\]]+?["']?${ATTRIBUTE_CASE_FLAG}\\s*\\]$`),
+    );
+    if (!m) return null;
+    parsed.push({ name: m[1] as string, operator: m[2] as string });
+  }
+  if (!parsed.some((a) => a.operator !== "=")) return null;
+  const remainder = attributes.reduce((acc, a) => acc.replace(a, ""), rest).replace(/::?[\w-]+/g, "");
+  return /^(?:[hH][tT][mM][lL]|[bB][oO][dD][yY])?$/.test(remainder) ? parsed : null;
 }
 
 /**
