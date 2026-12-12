@@ -112,6 +112,16 @@
  * Validation is the same strict discipline: a non-array, a non-string or blank
  * element, and (at read time) a missing or unreadable path are errors naming
  * the element. An absent key is byte-identical to the config without it.
+ *
+ * ── The discovery axis: `exclude` ────────────────────────────────────────
+ * A directory run (`themeguard .`) audits every stylesheet under the tree,
+ * build output and vendored libraries included. `"exclude": ["dist",
+ * "public/vendor"]` prunes them from DIRECTORY DISCOVERY: files or directories,
+ * relative to the config's directory, `consumers`' validation (non-blank
+ * strings, strict). Entries only — a file named on the command line is still
+ * audited, and an excluded file an audited stylesheet `@import`s is still read
+ * through its importer. The config consulted is the nearest at or above the
+ * directory argument. See `expandDirectories` in the CLI.
  */
 
 import { readFileSync, statSync } from "node:fs";
@@ -237,7 +247,17 @@ function isObject(value: unknown): value is Record<string, unknown> {
  * found nothing is the answer `null`, not a failure.
  */
 export function configPathFor(cssPath: string): string | null {
-  let dir = dirname(resolve(cssPath));
+  return configPathAtOrAbove(dirname(resolve(cssPath)));
+}
+
+/**
+ * The same walk started at a DIRECTORY: `dir` itself first, then each parent.
+ * {@link configPathFor} is this walk begun at a stylesheet's directory; a
+ * directory argument's discovery (`exclude`, see {@link ConfigDocument}) begins
+ * it at the argument.
+ */
+export function configPathAtOrAbove(start: string): string | null {
+  let dir = resolve(start);
   for (;;) {
     const candidate = join(dir, CONFIG_FILENAME);
     try {
@@ -304,6 +324,18 @@ export interface ConfigDocument {
    * refuses a missing or unreadable one by name.
    */
   readonly consumers?: readonly string[];
+  /**
+   * The `exclude` key — files or directories (relative to this config's
+   * directory, resolved like `consumers`) that a DIRECTORY run's discovery
+   * prunes: a discovered stylesheet under one is not audited as an entry. It
+   * prunes entries only — an excluded file an audited stylesheet `@import`s is
+   * still read through that importer's closure, and a file NAMED on the
+   * command line is always audited. `undefined` when the key is absent, which
+   * keeps every run byte-identical to before the key existed. Only the SHAPE
+   * is validated; a path that matches nothing is not an error (a repo with no
+   * `dist/` yet) but is named on the directory-run note.
+   */
+  readonly exclude?: readonly string[];
 }
 
 /**
@@ -393,12 +425,12 @@ export function parseConfigDocument(raw: string, path: string): ConfigDocument {
     throw new ConfigError(path, `expected a JSON object with a "suppress" key`);
   }
 
-  const allowed = ["suppress", "suppress-rule", "themes", "themeAttributes", "consumers"];
+  const allowed = ["suppress", "suppress-rule", "themes", "themeAttributes", "consumers", "exclude"];
   for (const key of Object.keys(parsed)) {
     if (!allowed.includes(key)) {
       throw new ConfigError(
         path,
-        `unknown key "${key}" — expected "suppress", "suppress-rule", "themes", "themeAttributes" or "consumers". A key this package does not know would otherwise do nothing, silently.`,
+        `unknown key "${key}" — expected "suppress", "suppress-rule", "themes", "themeAttributes", "consumers" or "exclude". A key this package does not know would otherwise do nothing, silently.`,
       );
     }
   }
@@ -419,12 +451,16 @@ export function parseConfigDocument(raw: string, path: string): ConfigDocument {
   const consumers =
     parsed["consumers"] === undefined ? undefined : parseConsumers(parsed["consumers"], path);
 
+  const exclude =
+    parsed["exclude"] === undefined ? undefined : parseExclude(parsed["exclude"], path);
+
   return {
     suppress,
     disabledRules,
     themes,
     themeAttributes,
     ...(consumers !== undefined ? { consumers } : {}),
+    ...(exclude !== undefined ? { exclude } : {}),
   };
 }
 
@@ -441,7 +477,7 @@ export function parseConfig(raw: string, path: string): readonly SuppressionEntr
 }
 
 /**
- * The array-shape gate the four list-valued config keys share: a non-array
+ * The array-shape gate the list-valued config keys share: a non-array
  * throws BEFORE any element is read, with the one sentence every key has
  * always used, then each element is handed to `each` (which owns the
  * per-element `element N of "key": ...` errors).
@@ -553,6 +589,28 @@ function parseConsumers(value: unknown, path: string): readonly string[] {
       throw new ConfigError(
         path,
         `element ${index + 1} of "consumers": must be a non-blank path to a file or directory, relative to this config's directory, got ${JSON.stringify(
+          element ?? null,
+        )}`,
+      );
+    }
+    return element;
+  });
+}
+
+/**
+ * `exclude`: `consumers`' validation and path semantics, for the other
+ * direction — the array-shape gate and a non-blank string per element, paths
+ * relative to the config's directory. Never silently ignored: a non-array or a
+ * bad element exits 2 naming the key and element. Whether a path exists is NOT
+ * checked (it may simply not have been built yet); the directory run names the
+ * paths that matched nothing instead.
+ */
+function parseExclude(value: unknown, path: string): readonly string[] {
+  return mapArrayKey(value, path, "exclude", "file or directory paths", (element, index) => {
+    if (typeof element !== "string" || element.trim() === "") {
+      throw new ConfigError(
+        path,
+        `element ${index + 1} of "exclude": must be a non-blank path to a file or directory, relative to this config's directory, got ${JSON.stringify(
           element ?? null,
         )}`,
       );

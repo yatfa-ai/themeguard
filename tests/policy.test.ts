@@ -178,7 +178,7 @@ describe("parseConfigDocument — the policy key validates with suppress's own d
     expect(() =>
       parseConfigDocument('{"rules": ["dead-token"]}', "mem/config.json"),
     ).toThrowError(
-      /unknown key "rules" — expected "suppress", "suppress-rule", "themes", "themeAttributes" or "consumers"/,
+      /unknown key "rules" — expected "suppress", "suppress-rule", "themes", "themeAttributes", "consumers" or "exclude"/,
     );
   });
 

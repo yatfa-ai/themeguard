@@ -15,6 +15,14 @@
  *     (reported to the caller, which names it, sorted like `files`), never fatal; a component NAMED
  *     on the command line without one still fails fast.
  *   - `node_modules` and dot-directories are skipped.
+ *   - Paths the config's `exclude` key names are PRUNED: a discovered file
+ *     under one is not an entry (it is returned in `excluded`, with the element
+ *     that reached it, so the caller can count and name it). Pruning is about
+ *     ENTRIES only: an excluded file another audited file `@import`s is still
+ *     read through that importer, and a file named on the command line is
+ *     never discovery's to prune. An exclude that contains the directory
+ *     argument itself is not applied (naming a directory beats configuring
+ *     it away); one strictly below it is.
  *   - Symlinked DIRECTORIES are not followed, which rules out cycles. A
  *     symlink to a `*.css` FILE is discovered like the file it points at.
  *   - A discovered file that another discovered file imports (directly or
@@ -28,7 +36,7 @@
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { parseStylesheet } from "./parse.js";
 import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
 
@@ -47,9 +55,24 @@ export interface SkippedComponent {
   readonly kinds: readonly string[];
 }
 
+/** A discovered file the config's `exclude` pruned, and the `exclude` element that reached it. */
+export interface ExcludedFile {
+  readonly path: string;
+  /** The element as the config spells it. */
+  readonly by: string;
+}
+
+/** One resolved `exclude` element: its spelling in the config and its absolute path. */
+export interface ExcludePath {
+  readonly label: string;
+  readonly path: string;
+}
+
 export interface Discovery {
   readonly files: string[];
   readonly skipped: SkippedComponent[];
+  /** Files `exclude` pruned, sorted by path; empty when no exclude applied. */
+  readonly excluded: ExcludedFile[];
 }
 
 /** Whether `path` is a directory (following symlinks, as `readFileSync` would). */
@@ -70,31 +93,48 @@ export function isDirectory(path: string): boolean {
  * an unreadable `*.css`. Throws the underlying fs error when a directory cannot
  * be read; the CLI turns that into a `cannot read` diagnostic and exit 2.
  */
-export function discoverCss(dir: string): Discovery {
+export function discoverCss(dir: string, exclude: readonly ExcludePath[] = []): Discovery {
   const found: string[] = [];
   const skipped: SkippedComponent[] = [];
-  const walk = (current: string): void => {
+  const excluded: ExcludedFile[] = [];
+  const root = resolve(dir);
+  const prune = exclude.filter((e) => root !== e.path && !root.startsWith(e.path + sep));
+  const excludedBy = (path: string): string | undefined => {
+    const abs = resolve(path);
+    return prune.find((e) => abs === e.path || abs.startsWith(e.path + sep))?.label;
+  };
+  // `by` is the exclude element this subtree sits under, once one matched: the
+  // walk then applies the same skip rules and the same "would it have been an
+  // entry" test, but collects into `excluded` instead of `found`.
+  const walk = (current: string, by?: string): void => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const path = join(current, entry.name);
       if (entry.isDirectory()) {
         if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
-        walk(path);
+        walk(path, by ?? excludedBy(path));
       } else if (entry.name.endsWith(".css") || isComponent(entry.name)) {
         if (!(entry.isFile() || (entry.isSymbolicLink() && isRegularFile(path)))) continue;
+        const owner = by ?? excludedBy(path);
+        const place = (): void => {
+          if (owner === undefined) found.push(path);
+          else excluded.push({ path, by: owner });
+        };
         if (!entry.name.endsWith(".css")) {
           let blocks;
           try {
             blocks = extractStyleBlocks(readFileSync(path, "utf8"));
           } catch {
-            found.push(path);
+            place();
             continue;
           }
           if (blocks.css === 0) {
-            skipped.push({ path, kinds: blocks.skipped });
+            // A style-less component under an excluded path is neither an
+            // entry nor a skipped one: it was never going to be audited.
+            if (owner === undefined) skipped.push({ path, kinds: blocks.skipped });
             continue;
           }
         }
-        found.push(path);
+        place();
       }
     }
   };
@@ -103,7 +143,8 @@ export function discoverCss(dir: string): Discovery {
   // Sorted like `files`: `readdirSync` order is filesystem-dependent, and the
   // CLI names the skipped components, so the order must not be.
   skipped.sort((a, b) => byPath(a.path, b.path));
-  return { files: found.sort(byPath), skipped };
+  excluded.sort((a, b) => byPath(a.path, b.path));
+  return { files: found.sort(byPath), skipped, excluded };
 }
 
 function isRegularFile(path: string): boolean {

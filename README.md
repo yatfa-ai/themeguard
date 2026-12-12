@@ -494,7 +494,9 @@ npx themeguard --json web/ admin/panel.css
   `@import` inside a component's `<style>` folds the partial into that component like any other import.
   Auditing stays per file: a token declared in one component's `:root` and read only in another component
   is a dead token in the first.
-- `node_modules` and dot-directories (`.git`, `.cache`, …) are skipped, at any depth.
+- `node_modules` and dot-directories (`.git`, `.cache`, …) are skipped, at any depth. So is anything the
+  config's [`exclude`](#keeping-build-output-and-vendored-css-out-of-a-directory-run--exclude) key names
+  (generated and vendored CSS); `.gitignore` is not consulted.
 - Symlinked **directories are not followed**, which rules out cycles; a symlink to a `*.css` file is
   discovered like the file it points at.
 - Each discovered file is audited exactly as a named file is: its own import closure, its own nearest
@@ -1162,6 +1164,38 @@ it uses and how many declared tokens it credited — and `--json` an additive `c
 (`{files: [{path, names, credited}], names, credited, creditedTokens}`), last in the object. Without the key
 neither exists, and the report and exit code are byte-identical to before.
 
+### Keeping build output and vendored CSS out of a directory run — `exclude`
+
+`themeguard .` audits every stylesheet under the tree, including `dist/assets/index-<hash>.css` (a new name each
+build, so a per-finding `suppress` cannot name it) and vendored libraries. `exclude` prunes them from directory
+discovery:
+
+```json
+{
+  "exclude": ["dist", "public/vendor"]
+}
+```
+
+Each element is a file or a directory, relative to the config's directory — `consumers`' path semantics (literal
+paths, no globs, no `.gitignore` parsing) and `consumers`' validation: a non-array, a blank or non-string element
+each exit `2` naming the key and element, never ignored. It prunes **discovery entries only**:
+
+- A file **named** on the command line is always audited (`themeguard dist/assets/index-9f8e7d.css` still runs),
+  and so is a directory argument that sits inside an excluded path (`themeguard dist`); an exclude strictly
+  below the argument still applies.
+- A stylesheet that `@import`s an excluded file still reads it through its closure — no unresolved-import
+  finding, and the vendored tokens still count. Exclusion is about entries, not composition.
+- Discovery runs before any stylesheet is read, so the config consulted is the one **nearest at or above the
+  directory argument** (the same walk as everywhere else, started at the argument), and its paths resolve
+  against that config's own directory. A nearer config in a subdirectory governs that subdirectory's
+  stylesheets when they are audited, but does not change what discovery pruned.
+- A path that matches nothing is not an error (the repo may have no `dist/` yet), but it is named: a directory
+  run with a non-empty `exclude` prints, on stderr, `themeguard: N files excluded by "exclude" in
+  themeguard.config.json` and one `  excluded: <element> (N files)` line per element, so a typo reads
+  `excluded: dists (0 files)`. With `--json`, a final stdout line
+  `{"excluded":[{"path":"dist/assets/index-9f8e7d.css","by":"dist"}]}` follows `skippedComponents` — path order,
+  not capped, printed only when something was pruned. Without the key nothing changes, byte for byte.
+
 ### Marking it at the site — `/* themeguard-ignore … */`
 
 The config records a judgement *next to* the stylesheet; a directive records it *in* the stylesheet, on
@@ -1531,7 +1565,7 @@ facts and passes no judgement, the upper one judges those facts and nothing else
 | `src/resolve.ts` | What each property resolves to **per theme**, following `var()` chains — through embedded primary-position references (`1px solid var(--c)`) as well as whole-value ones, re-marking a walk that stopped at a compound value `cycle` when the value it stopped at references a loop MEMBER in that theme's view — iterated to a fixed point, so a dependent several hops out is reached too — and minting, names-only, the loops no walk closes (an all-compound loop never completes a circuit from any seed), so their members carry the same fact and rule 6 judges them beside every other loop. Whole-value `color-mix()` and `light-dark()` evaluate to the colour the theme view paints; a base palette written in `light-dark()` with no declared dark theme gains the implicit `dark` view (`implicitThemes`). Theme absence, translucency, unresolved references and cycles are each represented explicitly — none of them is an error and none is guessed at. |
 | `src/color.ts` | Colour parsing (hex 3/4/6/8, `rgb()`/`rgba()`, `hsl()`/`hsla()`, `oklch()`, `oklab()`, `lab()`, `lch()`, `hwb()`, `color(srgb …)`, bare HSL channel triples on token values, named colours and `transparent`, alpha throughout; non-sRGB forms clip per channel, no gamut mapping; `color-mix(in srgb | srgb-linear | oklab, …)` of readable operands, premultiplied), WCAG relative luminance, CIE L\*, contrast ratio, source-over compositing. |
 | `src/audit.ts` | `audit(resolved)` — the nine rules in one pass, returning findings tagged `collision`, `dead-token`, `scale-collapse`, `family-consistency`, `unresolved-reference`, `cycle-reference`, `duplicate-declaration`, `unresolved-import` or `theme-partial-token`, plus the per-theme coverage inventory. Passing `suppressions` moves caller-declared findings out of `findings` and the counts into a `suppressed` leg, and the entries that matched nothing onto `unmatchedSuppressions`. Passing `disabledRules` moves a whole rule's output out of the report's live legs — findings off `findings` and the counts onto `suppressedDisabled`, and (for `scale-collapse`, the one rule with a second channel) skipped pairs off `skipped` onto `skippedDisabled` — the project-level policy face, checked before the per-entry match, so an entry naming a disabled rule stays unmatched and the report can say why. Also publishes the suppression matcher's own halves — `matchesEntryIdentity`, `findingSiteCoordinates`, `findingLinesIn`, `siteLineCovers`, `closureOrigins` — and the two reads over a FINISHED report that diagnose an unmatched judgement without suppressing anything: `crossFileAims`, which says which site-scoped judgement would govern a live finding one `@import` edge away, and `themelessAims`, which says which `theme`-scoped judgement names a rule that reports no theme at all. |
-| `src/config.ts` | `themeguard.config.json` — optional, discovered at or above the stylesheet (nearest ancestor wins; a config beside the stylesheet is the first hop). Parses and validates the `suppress` entries (strictly: an unhonourable config is an error naming the entry, never a silent skip) and the `suppress-rule` policy — an array of rule ids to turn off whole, validated against the same rule-id list the entries' `rule` field names, an unknown id an error naming the element — into the structured declarations `audit()` filters a finished report by. Also validates the shape of the `consumers` key. |
+| `src/config.ts` | `themeguard.config.json` — optional, discovered at or above the stylesheet (nearest ancestor wins; a config beside the stylesheet is the first hop). Parses and validates the `suppress` entries (strictly: an unhonourable config is an error naming the entry, never a silent skip) and the `suppress-rule` policy — an array of rule ids to turn off whole, validated against the same rule-id list the entries' `rule` field names, an unknown id an error naming the element — into the structured declarations `audit()` filters a finished report by. Also validates the shape of the `consumers` and `exclude` keys. |
 | `src/consumers.ts` | `readConsumers` — reads the files the config's `consumers` key names (files, or directories walked like stylesheet discovery) as text and returns the distinct `var(--name` names each uses, which `audit()` counts as uses for `dead-token` only; a missing or unreadable path is a `ConfigError` naming the element. |
 | `src/rules/` | One module per question. Each docstring carries its judgement heuristics and, more usefully, what it deliberately does **not** report. `rules/coverage.ts` also carries the coverage inventory itself (its population includes `@property` registrations) — the facts rule 4 is measured over, printed by the CLI as an informational section and never an exit code. `rules/finding.ts` carries the shared citation the clauses are built from — `citeSite` for one site and `citeSiteList` for a list, which `positionClause` is now the `Declared at …` frame around, so a sibling clause needing the same file-aware spelling reads it rather than re-deriving it. It also declares `THEMELESS_RULES` — the five rules that report `theme: null` by construction, the stance the unmatched section's dead-theme-scope diagnosis reads rather than inferring from one run's findings. |
 | `src/cli.ts` | The command. I/O and presentation over `audit()` — no rule, no heuristic and no judgement of its own. Two renderers over the same report: the default prose, and `--json`'s NDJSON projection, which serializes the report verbatim for a pipeline caller. |

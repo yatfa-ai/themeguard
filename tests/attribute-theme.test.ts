@@ -257,7 +257,7 @@ describe("parseConfigDocument — themeAttributes validates with the house disci
   });
 
   it("names the key among the keys it knows", () => {
-    expect(() => parseDoc('{"themeAttribute": []}')).toThrowError(/"themeAttributes" or "consumers"/);
+    expect(() => parseDoc('{"themeAttribute": []}')).toThrowError(/"themeAttributes", "consumers" or "exclude"/);
   });
 });
 
