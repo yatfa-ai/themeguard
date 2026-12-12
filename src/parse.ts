@@ -882,13 +882,13 @@ function unrecognisedPaletteThemes(
     if (scope.kind !== "root" && scope.kind !== "other") continue;
     const name = subjectOf(scope.matchedSelector);
     if (name === null) continue;
-    const overlap = new Set(scope.declarations.map((d) => d.name).filter((n) => rootNames.has(n)));
-    if (overlap.size === 0 || overlap.size * 2 < rootNames.size) continue;
+    const restated = restatedBaseCount(scope, rootNames);
+    if (restated === 0) continue;
     // A `:root`-prefixed spelling is theme-shaped enough to need no floor
     // beyond "restates half the palette"; a bare/html/body class, which is
     // also the component idiom, additionally needs the absolute floor.
     if (
-      (scope.kind === "root" || overlap.size >= PALETTE_VARIANT_MIN_OVERLAP) &&
+      (scope.kind === "root" || restated >= PALETTE_VARIANT_MIN_OVERLAP) &&
       !found.includes(name)
     )
       found.push(name);
@@ -986,9 +986,7 @@ export function descendantPaletteThemes(
     if (scope.kind !== "other") continue;
     for (const selector of splitSelectorList(scope.matchedSelector)) {
       if (!bodyUnderTheme(selector, recognition)) continue;
-      const overlap = new Set(scope.declarations.map((d) => d.name).filter((n) => rootNames.has(n)));
-      if (overlap.size === 0 || overlap.size * 2 < rootNames.size) continue;
-      if (overlap.size < PALETTE_VARIANT_MIN_OVERLAP) continue;
+      if (restatedBaseCount(scope, rootNames) < PALETTE_VARIANT_MIN_OVERLAP) continue;
       const normalised = selector.replace(/\s+/g, " ").trim();
       if (!found.includes(normalised)) found.push(normalised);
     }
@@ -1031,9 +1029,7 @@ export function rootStatePaletteSelectors(scopes: readonly Scope[]): string[] {
   for (const scope of scopes) {
     if (scope.kind !== "root" || scope.colorScheme !== undefined) continue;
     if (!rootStateConditioned(scope.matchedSelector)) continue;
-    const overlap = new Set(scope.declarations.map((d) => d.name).filter((n) => baseNames.has(n)));
-    if (overlap.size === 0 || overlap.size * 2 < baseNames.size) continue;
-    if (overlap.size < PALETTE_VARIANT_MIN_OVERLAP) continue;
+    if (restatedBaseCount(scope, baseNames) < PALETTE_VARIANT_MIN_OVERLAP) continue;
     const normalised = scope.matchedSelector.replace(/\s+/g, " ").trim();
     if (!found.includes(normalised)) found.push(normalised);
   }
@@ -1080,6 +1076,17 @@ function bodyUnderTheme(selector: string, recognition: Recognition): boolean {
   // carrier on the way down is the document element.
   if (/^body(?![\w-])/i.test(ancestor.trim())) return false;
   return classifyOne(ancestor, recognition, true, null, null).some((f) => f.kind === "theme");
+}
+
+/**
+ * How many of the base palette's names `scope` restates, or 0 when that is
+ * fewer than half of them: the one definition of the palette-variant bar ("a
+ * scope restates at least half of the base palette"). It returns the count, not
+ * a boolean, because callers apply their own absolute floor on top of it.
+ */
+function restatedBaseCount(scope: Scope, baseNames: ReadonlySet<string>): number {
+  const overlap = new Set(scope.declarations.map((d) => d.name).filter((n) => baseNames.has(n)));
+  return overlap.size * 2 < baseNames.size ? 0 : overlap.size;
 }
 
 /**
