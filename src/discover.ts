@@ -17,7 +17,11 @@
  *   - `node_modules` and dot-directories are skipped.
  *   - Paths the config's `exclude` key names are PRUNED: a discovered file
  *     under one is not an entry (it is returned in `excluded`, with the element
- *     that reached it, so the caller can count and name it). Pruning is about
+ *     and the config that reached it, so the caller can count and name it).
+ *     The argument's governing config applies to the whole walk; a
+ *     `themeguard.config.json` found in a subdirectory during the walk adds its
+ *     own elements, resolved against its own directory, for that subtree only
+ *     (and is not read inside an already-excluded subtree). Pruning is about
  *     ENTRIES only: an excluded file another audited file `@import`s is still
  *     read through that importer, and a file named on the command line is
  *     never discovery's to prune. An exclude that contains the directory
@@ -37,6 +41,7 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
+import { CONFIG_FILENAME, ConfigError, readConfigDocument } from "./config.js";
 import { parseStylesheet } from "./parse.js";
 import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
 
@@ -60,12 +65,16 @@ export interface ExcludedFile {
   readonly path: string;
   /** The element as the config spells it. */
   readonly by: string;
+  /** The config file that named that element. */
+  readonly config: string;
 }
 
-/** One resolved `exclude` element: its spelling in the config and its absolute path. */
+/** One resolved `exclude` element: its spelling in the config, the config that named it, and its absolute path. */
 export interface ExcludePath {
   readonly label: string;
   readonly path: string;
+  /** The `themeguard.config.json` this element came from. */
+  readonly config: string;
 }
 
 export interface Discovery {
@@ -73,6 +82,39 @@ export interface Discovery {
   readonly skipped: SkippedComponent[];
   /** Files `exclude` pruned, sorted by path; empty when no exclude applied. */
   readonly excluded: ExcludedFile[];
+  /**
+   * Every `exclude` element the walk applied: the argument's own first, then
+   * those of nested configs it read, sorted by config path (elements in each
+   * config's own order). Lets the caller name an element that pruned nothing.
+   */
+  readonly excludes: ExcludePath[];
+}
+
+/**
+ * The `exclude` elements the config file at `configPath` names, resolved
+ * against that config's own directory (the base `consumers` and
+ * `suppress[].file` use). `[]` when it has no `exclude` key. A malformed
+ * config throws {@link ConfigError}.
+ */
+export function excludePathsOf(configPath: string): ExcludePath[] {
+  const elements = readConfigDocument(configPath)?.exclude ?? [];
+  const base = dirname(configPath);
+  return elements.map((label) => ({ label, path: resolve(base, label), config: configPath }));
+}
+
+/** The `themeguard.config.json` inside `dir` itself, or null; a stat failure other than absence throws. */
+function configIn(dir: string): string | null {
+  const candidate = join(dir, CONFIG_FILENAME);
+  try {
+    statSync(candidate);
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return null;
+    throw new ConfigError(
+      candidate,
+      `could not be read — ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return candidate;
 }
 
 /** Whether `path` is a directory (following symlinks, as `readFileSync` would). */
@@ -98,26 +140,43 @@ export function discoverCss(dir: string, exclude: readonly ExcludePath[] = []): 
   const skipped: SkippedComponent[] = [];
   const excluded: ExcludedFile[] = [];
   const root = resolve(dir);
-  const prune = exclude.filter((e) => root !== e.path && !root.startsWith(e.path + sep));
-  const excludedBy = (path: string): string | undefined => {
+  // An exclude that contains the directory argument is not applied, wherever
+  // the config naming it sits.
+  const applicable = (list: readonly ExcludePath[]): ExcludePath[] =>
+    list.filter((e) => root !== e.path && !root.startsWith(e.path + sep));
+  const nested: ExcludePath[] = [];
+  const excludedBy = (path: string, prune: readonly ExcludePath[]): ExcludePath | undefined => {
     const abs = resolve(path);
-    return prune.find((e) => abs === e.path || abs.startsWith(e.path + sep))?.label;
+    return prune.find((e) => abs === e.path || abs.startsWith(e.path + sep));
   };
   // `by` is the exclude element this subtree sits under, once one matched: the
   // walk then applies the same skip rules and the same "would it have been an
-  // entry" test, but collects into `excluded` instead of `found`.
-  const walk = (current: string, by?: string): void => {
+  // entry" test, but collects into `excluded` instead of `found`. `prune` is
+  // the elements in force here: the argument's, plus those of every nested
+  // config on the way down (each applies to its own subtree only).
+  const walk = (current: string, by: ExcludePath | undefined, prune: readonly ExcludePath[]): void => {
     for (const entry of readdirSync(current, { withFileTypes: true })) {
       const path = join(current, entry.name);
       if (entry.isDirectory()) {
         if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
-        walk(path, by ?? excludedBy(path));
+        const dirBy = by ?? excludedBy(path, prune);
+        let inForce = prune;
+        // A config in a subdirectory names its own elements for that subtree.
+        // Inside an already-excluded subtree nothing is an entry, so its
+        // configs are not consulted.
+        const nestedConfig = dirBy === undefined ? configIn(path) : null;
+        if (nestedConfig !== null) {
+          const own = excludePathsOf(nestedConfig);
+          nested.push(...own);
+          inForce = [...prune, ...applicable(own)];
+        }
+        walk(path, dirBy, inForce);
       } else if (entry.name.endsWith(".css") || isComponent(entry.name)) {
         if (!(entry.isFile() || (entry.isSymbolicLink() && isRegularFile(path)))) continue;
-        const owner = by ?? excludedBy(path);
+        const owner = by ?? excludedBy(path, prune);
         const place = (): void => {
           if (owner === undefined) found.push(path);
-          else excluded.push({ path, by: owner });
+          else excluded.push({ path, by: owner.label, config: owner.config });
         };
         if (!entry.name.endsWith(".css")) {
           let blocks;
@@ -138,13 +197,14 @@ export function discoverCss(dir: string, exclude: readonly ExcludePath[] = []): 
       }
     }
   };
-  walk(dir);
+  walk(dir, undefined, applicable(exclude));
   const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   // Sorted like `files`: `readdirSync` order is filesystem-dependent, and the
   // CLI names the skipped components, so the order must not be.
   skipped.sort((a, b) => byPath(a.path, b.path));
   excluded.sort((a, b) => byPath(a.path, b.path));
-  return { files: found.sort(byPath), skipped, excluded };
+  nested.sort((a, b) => byPath(a.config, b.config));
+  return { files: found.sort(byPath), skipped, excluded, excludes: [...exclude, ...nested] };
 }
 
 function isRegularFile(path: string): boolean {
