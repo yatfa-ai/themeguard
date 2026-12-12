@@ -63,8 +63,14 @@
  *     audits.
  *
  * A media suffix does not stop a follow (`@import url("./x.css") screen;` is
- * followed like any other) — consistent with the parser's unconditional
- * `@media` treatment everywhere else.
+ * followed like any other). A suffix that names one palette condition —
+ * `@import "dark.css" (prefers-color-scheme: dark);`, likewise `print`,
+ * `(forced-colors: active)`, `(prefers-contrast: more)` — also conditions the
+ * followed file: it is parsed as if wrapped in that `@media` rule, exactly like
+ * the inline spelling, and a file it imports in turn inherits the condition
+ * (the nearest condition of one family wins; two families are not modelled).
+ * Every other suffix (`screen`, `(min-width: 600px)`) keeps the unconditional
+ * fold.
  *
  * ── Splice order, and why it is a prefix ───────────────────────────────────
  * Imported scopes and references are spliced in statement order BEFORE the
@@ -134,6 +140,8 @@ import {
   descendantPaletteThemes,
   rootStatePaletteSelectors,
   parseStylesheet,
+  combineConditions,
+  type PaletteCondition,
   type Scope,
   type Stylesheet,
   type Reference,
@@ -334,7 +342,7 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
   // terminate on the FILE, whatever route the statements take to reach it.
   const visited = new Set<string>([entryAbsolute]);
 
-  const load = (filePath: string): Stylesheet => {
+  const load = (filePath: string, ambient: PaletteCondition | null = null): Stylesheet => {
     let text = readFileSync(filePath, "utf8");
     if (isHostFile(filePath)) {
       // A markup host: audit only its CSS `<style>` bodies, in place, so the
@@ -355,7 +363,11 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
       }
       text = blocks.text;
     }
-    const sheet = parseStylesheet(text, { themes: configured, themeAttributes: configuredAttributes });
+    const sheet = parseStylesheet(text, {
+      themes: configured,
+      themeAttributes: configuredAttributes,
+      ...(ambient !== null ? { ambientCondition: ambient } : {}),
+    });
     // Imported content FIRST, the file's own second. Every collected `@import`
     // precedes the first qualified rule (the parser collects nothing later),
     // so browser order — imported rules, then the author's — is exactly this
@@ -406,7 +418,9 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
       visited.add(target);
       let child: Stylesheet;
       try {
-        child = load(target);
+        // The condition the edge carries: the import's own media suffix on top
+        // of the condition this file is itself live under.
+        child = load(target, combineConditions(ambient, imp.condition ?? null));
       } catch (err) {
         // An unhonourable directive in the child's text is NOT a failed edge:
         // it keeps config's never-silently-ignored contract and propagates as

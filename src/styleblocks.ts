@@ -17,6 +17,7 @@
  */
 
 import { extname } from "node:path";
+import { mediaCondition } from "./parse.js";
 
 /** Extensions whose `<style>` blocks are audited when the file is named. */
 export const HOST_EXTENSIONS: readonly string[] = [".vue", ".svelte", ".astro", ".html", ".htm"];
@@ -51,10 +52,49 @@ function blank(s: string): string {
 }
 
 /**
+ * Write `text` (single-space-separated words) into the tail of `blanked`, from
+ * `floor` on — the start tag, never the markup before it — keeping every line
+ * terminator where it was so the length and every line break are unchanged.
+ * The words are right-aligned run by run (a run is a stretch of non-newline
+ * positions), working backwards from the end, so a line break only ever falls
+ * BETWEEN two words — where CSS reads it as the whitespace it is — and the
+ * last word ends against the body. A run too short for the next word is left
+ * blank. `null` when a word fits no run.
+ */
+function overlayTail(blanked: string, floor: number, text: string): string | null {
+  const chars = blanked.split("");
+  const words = text.split(" ");
+  let end = chars.length;
+  while (words.length > 0 && end > floor) {
+    while (end > floor && (chars[end - 1] === "\r" || chars[end - 1] === "\n")) end--;
+    let start = end;
+    while (start > floor && chars[start - 1] !== "\r" && chars[start - 1] !== "\n") start--;
+    let at = end;
+    for (let first = true; words.length > 0; first = false) {
+      const w = words[words.length - 1] as string;
+      const need = w.length + (first ? 0 : 1);
+      if (at - need < start) break;
+      const wordEnd = first ? at : at - 1;
+      if (!first) chars[wordEnd] = " ";
+      for (let k = 0; k < w.length; k++) chars[wordEnd - w.length + k] = w[k] as string;
+      at -= need;
+      words.pop();
+    }
+    end = start; // a run too short for the next word is left blank
+  }
+  return words.length === 0 ? chars.join("") : null;
+}
+
+/**
  * Extract the CSS `<style>` bodies of a host file's text. HTML comments are
  * skipped whole (a commented-out `<style>` is not a stylesheet), a `<style>`
  * tag may carry attributes (`scoped`, `lang`, `media`, `is:global`), and the
- * body runs to the first `</style>`, as HTML defines raw text.
+ * body runs to the first `</style>`, as HTML defines raw text. A `media`
+ * attribute naming a palette condition (`(prefers-color-scheme: dark)`, `print`,
+ * …) is written into the blanked start tag as `@media <value>{`, and the first
+ * character of the blanked `</style>` becomes the closing `}`, so the block
+ * reads exactly like the same rules inside that `@media` rule, at unchanged
+ * offsets.
  */
 export function extractStyleBlocks(text: string): StyleBlocks {
   const token = /<!--[\s\S]*?(?:-->|$)|<style\b((?:"[^"]*"|'[^']*'|[^>"'])*)>([\s\S]*?)(?:<\/style\s*>|$)/gi;
@@ -72,15 +112,39 @@ export function extractStyleBlocks(text: string): StyleBlocks {
     const nonCss =
       (lang !== undefined && NON_CSS_LANGS.has(lang)) ||
       (type !== undefined && type !== "" && type !== "text/css");
-    out += blank(text.slice(cursor, bodyStart));
+    let opening = blank(text.slice(cursor, bodyStart));
+    let closing = "";
+    if (!nonCss) {
+      // A `media` attribute conditions the whole block, so the block is read
+      // as if written inside that `@media` rule. Only a condition the `@media`
+      // classifier models is carried; any other query (`screen`,
+      // `(min-width: 600px)`) leaves the block byte-identical to before.
+      // Skipped when the body holds an `@import` (a nested one would no
+      // longer be collected) or the block is never closed (no room to close
+      // the rule).
+      const media = attribute(attrs, "media")?.trim();
+      if (
+        media !== undefined &&
+        mediaCondition(media) !== null &&
+        !/@import\b/i.test(body) &&
+        /^<\/style/i.test(text.slice(bodyStart + body.length))
+      ) {
+        const wrapped = overlayTail(opening, m.index - cursor, `@media ${media.replace(/\s+/g, " ")}{`);
+        if (wrapped !== null) {
+          opening = wrapped;
+          closing = "}";
+        }
+      }
+    }
+    out += opening;
     if (nonCss) {
       skipped.push(lang !== undefined && NON_CSS_LANGS.has(lang) ? `lang="${lang}"` : `type="${type}"`);
       out += blank(body);
     } else {
       css++;
-      out += body;
+      out += body + closing;
     }
-    cursor = bodyStart + body.length;
+    cursor = bodyStart + body.length + closing.length;
   }
   out += blank(text.slice(cursor));
   return { text: out, css, skipped };

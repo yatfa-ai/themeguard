@@ -313,6 +313,15 @@ export interface StylesheetImport {
   readonly specifier: string;
   /** 1-based line of the `@import` statement. */
   readonly line: number;
+  /**
+   * The palette condition the statement's media suffix names
+   * (`@import "dark.css" (prefers-color-scheme: dark);`), read by the same
+   * classifier the `@media` rule gets ({@link mediaCondition}). Present only
+   * when the suffix names exactly one such condition; absent for no suffix and
+   * for every other media query (`screen`, `(min-width: 600px)`), which keep
+   * the unconditional follow.
+   */
+  readonly condition?: PaletteCondition;
 }
 
 /**
@@ -500,6 +509,13 @@ export interface ParseOptions {
    * built-in pair only.
    */
   readonly themeAttributes?: readonly string[];
+  /**
+   * The palette condition the WHOLE source is live under, because whoever
+   * carried it here stated it outside the CSS — an `@import … (prefers-color-scheme:
+   * dark)` suffix. The source is read as if wrapped in the `@media` rule that
+   * condition came from. Absent: the byte-identical behaviour.
+   */
+  readonly ambientCondition?: PaletteCondition;
 }
 
 /** What the parser recognises as a theme: the configured class names and the attribute-theme matcher. */
@@ -1868,6 +1884,35 @@ function familyOf(condition: PaletteCondition): string {
 }
 
 /**
+ * The palette condition a bare media query LIST names — the text of a
+ * `<style media="…">` attribute or of an `@import` suffix — or `null` when it
+ * names none. It is the `@media` rule's own classifier run on `@media <query>`,
+ * so the three spellings of one condition cannot disagree.
+ */
+export function mediaCondition(query: string): PaletteCondition | null {
+  const prelude = `@media ${query.trim().replace(/\s+/g, " ")}`;
+  return (
+    colorSchemeOf(prelude) ?? contrastOf(prelude) ?? printOf(prelude) ?? forcedColorsOf(prelude)
+  );
+}
+
+/**
+ * The condition a sheet is live under when it is reached through a carrier
+ * (`inherited`, from the file that imported it) and states its own
+ * (`own`, the import's media suffix): the nearest wins inside one family, and
+ * two families are the compound condition that is not modelled, so neither
+ * names the palette — exactly the nesting rule of the `@media` walk.
+ */
+export function combineConditions(
+  inherited: PaletteCondition | null,
+  own: PaletteCondition | null,
+): PaletteCondition | null {
+  if (own === null) return inherited;
+  if (inherited === null) return own;
+  return familyOf(own) === familyOf(inherited) ? own : null;
+}
+
+/**
  * `@plugin "daisyui/theme"` — the specifier exactly, either quote. Every other
  * `@plugin` (`"daisyui"`, `"./x.js"`, `"daisyui/theme/extra"`) keeps today's
  * reading: a transparent nesting at-rule that opens no scope.
@@ -2201,7 +2246,12 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
             const specifier = importSpecifierOf(trimmed);
             if (specifier !== null) {
               const lead = prelude.length - trimmed.length;
-              imports.push({ specifier, line: lines[preludeStart + lead] ?? 1 });
+              const condition = importMediaCondition(trimmed);
+              imports.push({
+                specifier,
+                line: lines[preludeStart + lead] ?? 1,
+                ...(condition !== null ? { condition } : {}),
+              });
             }
           }
         }
@@ -2211,7 +2261,7 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
     }
   };
 
-  walk(0, css.length, null, null, true);
+  walk(0, css.length, null, options?.ambientCondition ?? null, true);
   // The recognised-theme inventory: the resolver's own theme-name derivation
   // (attribute themes and the `.dark`/`.light`/configured class pair) plus the
   // colour-scheme themes the media query names, read off the scopes the walk
@@ -2297,4 +2347,24 @@ function importSpecifierOf(prelude: string): string | null {
   const quoted = rest.match(/^"([^"]*)"/) ?? rest.match(/^'([^']*)'/);
   const spec = (quoted?.[1] ?? "").trim();
   return spec === "" ? null : spec;
+}
+
+/**
+ * The palette condition an `@import` prelude's media suffix names, or `null`.
+ * The suffix is what follows the URL; a `layer` / `layer(name)` and a
+ * `supports(…)` condition sit before the media query and are not part of it,
+ * so they are removed before the query is classified.
+ */
+function importMediaCondition(prelude: string): PaletteCondition | null {
+  const rest = prelude.replace(/^@import\b/i, "").trim();
+  const url =
+    rest.match(/^url\(\s*(?:"[^"]*"|'[^']*'|[^)'"]*?)\s*\)/i) ?? rest.match(/^"[^"]*"/) ?? rest.match(/^'[^']*'/);
+  if (url === null) return null;
+  const suffix = rest
+    .slice(url[0].length)
+    .replace(/\bsupports\((?:[^()]|\([^()]*\))*\)/gi, " ")
+    .replace(/\blayer\s*\([^)]*\)/gi, " ")
+    .replace(/\blayer\b/gi, " ")
+    .trim();
+  return suffix === "" ? null : mediaCondition(suffix);
 }
