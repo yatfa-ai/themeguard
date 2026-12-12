@@ -534,6 +534,32 @@ interface Recognition {
 const ATTRIBUTE_CASE_FLAG = `(?:(?<=["'])\\s*[iIsS]|\\s+[iIsS])?`;
 
 /**
+ * The one spelling of the attribute-selector token grammar,
+ * `[ NAME OP "VALUE" CASE_FLAG ]`, shared by every reader of it.
+ *
+ * - `names` given: the non-capturing theme-name alternation (each entry is a
+ *   regex source) with the `=` operator; omitted: the capturing `[\w-]+`
+ *   wildcard name.
+ * - `capture` picks the groups: `"value"` captures the VALUE as `m[1]`;
+ *   `"name"` captures the attribute NAME as `m[1]` (operator fixed to `=`);
+ *   `"name-operator"` captures NAME as `m[1]` then the OPERATOR as `m[2]`
+ *   (any of `=`, `~=`, `^=`, `$=`, `*=`, `|=`).
+ * - `anchored` pins `^…$` for a token already sliced out of a selector;
+ *   unanchored searches a whole selector string.
+ */
+export function attributeTokenRegex(
+  capture: "value" | "name" | "name-operator",
+  anchored: boolean,
+  names?: readonly string[],
+): RegExp {
+  const name = names ? `(?:${names.join("|")})` : capture === "value" ? "[\\w-]+" : "([\\w-]+)";
+  const operator = capture === "name-operator" ? "([~^$*|]?=)" : "=";
+  const value = capture === "value" ? `([^"'\\]]+?)` : `[^"'\\]]+?`;
+  const body = `\\[\\s*${name}\\s*${operator}\\s*["']?${value}["']?${ATTRIBUTE_CASE_FLAG}\\s*\\]`;
+  return new RegExp(anchored ? `^${body}$` : body);
+}
+
+/**
  * The attribute selector that names a theme by its VALUE. Two built-in
  * attribute names: `data-theme` (the common convention) and `data-bs-theme`
  * (Bootstrap 5.3 colour modes), plus any name a caller configured
@@ -545,7 +571,7 @@ const ATTRIBUTE_CASE_FLAG = `(?:(?<=["'])\\s*[iIsS]|\\s+[iIsS])?`;
  */
 function attributeThemePattern(configured: readonly string[]): RegExp {
   const names = ["data-(?:bs-)?theme", ...configured.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))];
-  return new RegExp(`\\[\\s*(?:${names.join("|")})\\s*=\\s*["']?([^"'\\]]+?)["']?${ATTRIBUTE_CASE_FLAG}\\s*\\]`);
+  return attributeTokenRegex("value", false, names);
 }
 
 /**
@@ -1258,9 +1284,7 @@ function operatorAttributeSubject(
   if (attributes.length === 0) return null;
   const parsed: { name: string; operator: string }[] = [];
   for (const attribute of attributes) {
-    const m = attribute.match(
-      new RegExp(`^\\[\\s*([\\w-]+)\\s*([~^$*|]?=)\\s*["']?[^"'\\]]+?["']?${ATTRIBUTE_CASE_FLAG}\\s*\\]$`),
-    );
+    const m = attribute.match(attributeTokenRegex("name-operator", true));
     if (!m) return null;
     parsed.push({ name: m[1] as string, operator: m[2] as string });
   }
@@ -1292,9 +1316,7 @@ function attributeThemeSubject(selector: string): string | null {
   if (attributes.length === 0) return null;
   const names: string[] = [];
   for (const attribute of attributes) {
-    const m = attribute.match(
-      new RegExp(`^\\[\\s*([\\w-]+)\\s*=\\s*["']?[^"'\\]]+?["']?${ATTRIBUTE_CASE_FLAG}\\s*\\]$`),
-    );
+    const m = attribute.match(attributeTokenRegex("name", true));
     if (!m) return null;
     if (!names.includes(m[1] as string)) names.push(m[1] as string);
   }
