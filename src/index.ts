@@ -139,6 +139,7 @@ export {
   descendantPaletteThemes,
   parseStylesheet,
   registeredInitialValues,
+  rootStatePaletteSelectors,
   unrecognisedAttributeTheme,
   unrecognisedAttributeThemes,
   unrecognisedClassTheme,

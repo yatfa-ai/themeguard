@@ -997,6 +997,71 @@ export function descendantPaletteThemes(
 }
 
 /**
+ * EVERY selector, in scope order and deduplicated, that writes a restated
+ * palette on the document element under a STATE — the CSS-only dark toggle
+ * `:root:has(#dark:checked)`, `:root:focus-within`, `:root:target`,
+ * `:root:lang(ar)` — at the palette-variant bar the unnamed-class and
+ * unnamed-attribute refusals use; `[]` when none qualifies.
+ *
+ * Such a block's subject is `:root`, so it classifies as the base scope and its
+ * declarations fold last-wins into the base table: a full dark palette written
+ * this way overwrites the light one, erasing the base's own collisions or
+ * reporting a false one, and is never audited as a palette of its own. Refusing
+ * is deliberately NOT reading it (the census pins `:root:has(…)` as `root`): it
+ * only stops the audit calling an unread palette a pass.
+ *
+ * A scope qualifies when its matched selector is a single compound whose
+ * subject carries `:root` AND at least one non-negation pseudo-class
+ * (`:has()`, `:lang()`, `:dir()`, `:focus-within`, `:target`, `:hover`,
+ * `:checked`, …) after the SAME preprocessing {@link classifyOne} applies —
+ * negations removed, so `:root:not(.dark)` and `:root:not(.dark):not(.light)`
+ * (the documented base spellings) carry no condition — and the scope restates
+ * at least half of the base palette's names AND at least
+ * {@link PALETTE_VARIANT_MIN_OVERLAP} of them. The base is measured over the
+ * UNCONDITIONED `root` scopes only ({@link basePaletteNames} with
+ * `excludeStateConditioned`), so a candidate's own names never count towards
+ * the palette it is measured against. Blocks inside a colour-scheme media
+ * query (their own theme), class/attribute-spelled candidates (refused by
+ * their own rules) and sheets with an empty base never qualify.
+ */
+export function rootStatePaletteSelectors(scopes: readonly Scope[]): string[] {
+  const found: string[] = [];
+  const baseNames = basePaletteNames(scopes, true);
+  if (baseNames.size === 0) return found;
+  for (const scope of scopes) {
+    if (scope.kind !== "root" || scope.colorScheme !== undefined) continue;
+    if (!rootStateConditioned(scope.matchedSelector)) continue;
+    const overlap = new Set(scope.declarations.map((d) => d.name).filter((n) => baseNames.has(n)));
+    if (overlap.size === 0 || overlap.size * 2 < baseNames.size) continue;
+    if (overlap.size < PALETTE_VARIANT_MIN_OVERLAP) continue;
+    const normalised = scope.matchedSelector.replace(/\s+/g, " ").trim();
+    if (!found.includes(normalised)) found.push(normalised);
+  }
+  return found;
+}
+
+/**
+ * Whether ONE `root`-kind selector is `:root` narrowed by a STATE: a single
+ * compound that, once negations and `:is()`/`:where()` groupings are removed
+ * (the preprocessing {@link classifyOne} runs), still names `:root` and carries
+ * a pseudo-class other than `:root` itself — functional (`:has(…)`, `:lang(…)`)
+ * or plain (`:focus-within`, `:target`). Class- and attribute-spelled
+ * candidates are not state-conditioned here: their own refusals own them.
+ */
+function rootStateConditioned(selector: string): boolean {
+  const raw = selector.trim();
+  const compounds = splitCombinators(raw);
+  if (compounds.length !== 1) return false;
+  const { rest: grouped } = extractMatchesAny(stripNegations(compounds[0]));
+  const blanked = blankStrings(grouped);
+  if (!/:root\b/.test(blankStrings(stripFunctionalArgs(grouped)))) return false;
+  if (classThemeSubject(raw) !== null || attributeThemeSubject(raw) !== null) return false;
+  // Single-colon pseudo-classes only: `::before` is an element, not a state.
+  const pseudos = blanked.match(/(?<!:):[\w-]+/g) ?? [];
+  return pseudos.some((p) => !/^:root$/i.test(p));
+}
+
+/**
  * Whether ONE selector is `<recognised theme> body` or `<recognised theme> >
  * body`: exactly two compounds, no sibling combinator, a bare `body` subject
  * and a theme ancestor that is not itself `body`.
@@ -1022,11 +1087,16 @@ function bodyUnderTheme(selector: string, recognition: Recognition): boolean {
  * themselves a class- or attribute-spelled candidate, so `:root.theme-dark`
  * and `:root[data-md-color-scheme=slate]` are never measured against
  * themselves (nor inflate the palette the other kind is measured against).
+ * With `excludeStateConditioned`, `:root` blocks narrowed by a state
+ * pseudo-class (`:root:has(#dark:checked)`) are left out too — the measure
+ * {@link rootStatePaletteSelectors} takes, so a candidate's own names never
+ * count towards the base.
  */
-function basePaletteNames(scopes: readonly Scope[]): Set<string> {
+function basePaletteNames(scopes: readonly Scope[], excludeStateConditioned = false): Set<string> {
   const names = new Set<string>();
   for (const scope of scopes) {
     if (scope.kind !== "root") continue;
+    if (excludeStateConditioned && rootStateConditioned(scope.matchedSelector)) continue;
     if (classThemeSubject(scope.matchedSelector) !== null) continue;
     if (attributeThemeSubject(scope.matchedSelector) !== null) continue;
     for (const d of scope.declarations) names.add(d.name);
