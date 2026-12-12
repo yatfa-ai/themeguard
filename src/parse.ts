@@ -923,8 +923,8 @@ function siblingPaletteThemes(
     if (scope.kind !== "root" && scope.kind !== "other") continue;
     const name = subjectOf(scope.matchedSelector);
     if (name === null) continue;
-    const bracket = scope.matchedSelector.match(/\[[^\]]*\]/)?.[0] ?? "";
-    const key = `${name}\0${bracket.replace(/[\s"']/g, "")}`;
+    const brackets = (scope.matchedSelector.match(/\[[^\]]*\]/g) ?? []).join("");
+    const key = `${name}\0${brackets.replace(/[\s"']/g, "")}`;
     let variant = variants.get(key);
     if (variant === undefined) variants.set(key, (variant = { name, colours: new Set() }));
     for (const d of scope.declarations) if (parseTokenColor(d.value) !== null) variant.colours.add(d.name);
@@ -1068,15 +1068,21 @@ export function unrecognisedAttributeTheme(scopes: readonly Scope[]): string | n
  * silence: a smaller variant audits as it always has.
  */
 export function unrecognisedAttributeThemes(scopes: readonly Scope[]): string[] {
-  return unrecognisedPaletteThemes(scopes, attributeThemeSubject);
+  const names: string[] = [];
+  for (const subject of unrecognisedPaletteThemes(scopes, attributeThemeSubject))
+    for (const name of subject.split(COMPOUND_NAME_SEPARATOR)) if (!names.includes(name)) names.push(name);
+  return names;
 }
 
 /**
  * The attribute name a selector's subject names as an ATTRIBUTE THEME
- * candidate, or `null`: exactly one `[name=value]` on a bare, `html`, `body`
+ * candidate, or `null`: one or more `[name=value]` on a bare, `html`, `body`
  * or `:root` subject (pseudo-classes ignored), after the SAME preprocessing
- * {@link classThemeSubject} runs. The name check is the caller's: recognised
- * names never reach it as `root`/`other` scopes, since they classify as themes.
+ * {@link classThemeSubject} runs. With several attributes the result is their
+ * names joined by {@link COMPOUND_NAME_SEPARATOR}. The name check is the
+ * caller's: recognised names never reach it as `root`/`other` scopes, since
+ * they classify as themes (a compound naming a built-in one is refused here
+ * too, so it keeps that reading even if it ever did).
  */
 function attributeThemeSubject(selector: string): string | null {
   const raw = selector.trim();
@@ -1086,14 +1092,30 @@ function attributeThemeSubject(selector: string): string | null {
   const { rest: grouped } = extractMatchesAny(subject);
   const rest = blankStrings(stripFunctionalArgs(grouped));
   const attributes = rest.match(/\[[^\]]*\]/g) ?? [];
-  if (attributes.length !== 1) return null;
-  const m = (attributes[0] as string).match(
-    new RegExp(`^\\[\\s*([\\w-]+)\\s*=\\s*["']?[^"'\\]]+?["']?${ATTRIBUTE_CASE_FLAG}\\s*\\]$`),
-  );
-  if (!m) return null;
-  const remainder = rest.replace(attributes[0] as string, "").replace(/::?[\w-]+/g, "");
-  return /^(?:[hH][tT][mM][lL]|[bB][oO][dD][yY])?$/.test(remainder) ? (m[1] as string) : null;
+  if (attributes.length === 0) return null;
+  const names: string[] = [];
+  for (const attribute of attributes) {
+    const m = attribute.match(
+      new RegExp(`^\\[\\s*([\\w-]+)\\s*=\\s*["']?[^"'\\]]+?["']?${ATTRIBUTE_CASE_FLAG}\\s*\\]$`),
+    );
+    if (!m) return null;
+    if (!names.includes(m[1] as string)) names.push(m[1] as string);
+  }
+  // A palette written under SEVERAL attributes (Primer's `[data-color-mode=dark]
+  // [data-dark-theme=dark]`) is a candidate only when none of them is a name the
+  // parser recognises: a compound naming `data-theme`/`data-bs-theme` keeps the
+  // theme reading it has always had.
+  if (attributes.length > 1 && names.some((n) => n === "data-theme" || n === "data-bs-theme")) return null;
+  const remainder = attributes.reduce((acc, a) => acc.replace(a, ""), rest).replace(/::?[\w-]+/g, "");
+  return /^(?:[hH][tT][mM][lL]|[bB][oO][dD][yY])?$/.test(remainder) ? names.join(COMPOUND_NAME_SEPARATOR) : null;
 }
+
+/**
+ * Joins the attribute names of a compound candidate (`data-color-mode` +
+ * `data-dark-theme`) into the one subject string the shared qualifying loop
+ * keys on; {@link unrecognisedAttributeThemes} splits it back into names.
+ */
+const COMPOUND_NAME_SEPARATOR = "\0";
 
 /**
  * The single class a selector's subject names as a CLASS THEME candidate, or

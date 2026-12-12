@@ -193,8 +193,11 @@ describe("unrecognisedAttributeThemes — the loader's detection half", () => {
     expect(names(`${base}${variant("section[data-x=dark]")}`)).toEqual([]);
   });
 
-  it("stays silent for shapes outside the single-attribute subject", () => {
-    expect(names(`${base}${variant("[data-a=x][data-b=y]")}`)).toEqual([]);
+  it("names every attribute of a compound subject (see compound-attribute-theme.test.ts)", () => {
+    expect(names(`${base}${variant("[data-a=x][data-b=y]")}`)).toEqual(["data-a", "data-b"]);
+  });
+
+  it("stays silent for shapes outside the attribute subject", () => {
     expect(names(`${base}${variant("[data-a=x] .card")}`)).toEqual([]);
     expect(names(`${base}${variant("div[data-a=x]")}`)).toEqual([]);
     expect(names(`${base}${variant("[data-a]")}`)).toEqual([]);
