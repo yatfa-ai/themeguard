@@ -222,3 +222,120 @@ describe("exclude: validation matches consumers", () => {
     expect(parseConfigDocument("{}", "c.json")).not.toHaveProperty("exclude");
   });
 });
+
+describe("exclude: a nested config's exclude applies to its own subtree during directory discovery", () => {
+  /** The issue's monorepo: a root with its own dist, and a package whose config excludes `dist`. */
+  function monorepo(rootConfig?: string): string {
+    return tree({
+      "src/theme.css": CLEAN,
+      "dist/assets/a.min.css": COLLIDING,
+      "packages/app/dist/b.css": COLLIDING,
+      "packages/app/src/t.css": CLEAN,
+      "packages/app/themeguard.config.json": config(["dist"]),
+      ...(rootConfig === undefined ? {} : { "themeguard.config.json": rootConfig }),
+    });
+  }
+
+  it("a run from the root no longer audits the package's dist (resolved against the nested config's directory)", () => {
+    const dir = monorepo();
+    const result = run(dir);
+    // The root's own dist is NOT pruned: the nested element is relative to packages/app.
+    expect(audited(result.out)).toEqual([
+      join(dir, "dist", "assets", "a.min.css"),
+      join(dir, "packages", "app", "src", "t.css"),
+      join(dir, "src", "theme.css"),
+    ]);
+    expect(result.code).toBe(EXIT_FINDINGS);
+    expect(result.err).toEqual([
+      'themeguard: 1 file excluded by "exclude" in themeguard.config.json',
+      "  excluded: dist (1 file)",
+    ]);
+  });
+
+  it("carries the pruned file under --json with the element as spelled", () => {
+    const dir = monorepo();
+    const last = JSON.parse(run("--json", dir).out.at(-1) as string) as unknown;
+    expect(last).toEqual({ excluded: [{ path: join(dir, "packages", "app", "dist", "b.css"), by: "dist" }] });
+  });
+
+  it("combines with the root's exclude, and attributes each element to its config", () => {
+    const dir = monorepo(config(["dist"]));
+    const result = run(dir);
+    expect(audited(result.out)).toEqual([join(dir, "packages", "app", "src", "t.css"), join(dir, "src", "theme.css")]);
+    expect(result.code).toBe(EXIT_OK);
+    expect(result.err).toEqual([
+      'themeguard: 2 files excluded by "exclude" in 2 themeguard.config.json files',
+      `  ${join(dir, "themeguard.config.json")}:`,
+      "    excluded: dist (1 file)",
+      `  ${join(dir, "packages", "app", "themeguard.config.json")}:`,
+      "    excluded: dist (1 file)",
+    ]);
+  });
+
+  it("counts a file both configs name once", () => {
+    const dir = monorepo(config(["packages/app/dist"]));
+    const result = run("--json", dir);
+    expect(result.err[0]).toBe('themeguard: 1 file excluded by "exclude" in 2 themeguard.config.json files');
+    const last = JSON.parse(result.out.at(-1) as string) as { excluded: unknown[] };
+    expect(last.excluded).toHaveLength(1);
+  });
+
+  it("names a nested element that pruned nothing", () => {
+    const dir = tree({
+      "src/theme.css": CLEAN,
+      "packages/app/src/t.css": CLEAN,
+      "packages/app/themeguard.config.json": config(["dists"]),
+    });
+    const result = run(dir);
+    expect(result.code).toBe(EXIT_OK);
+    expect(result.err).toEqual(['themeguard: 0 files excluded by "exclude" in themeguard.config.json', "  excluded: dists (0 files)"]);
+  });
+
+  it("exits 2 naming the nested config and the element when its exclude is malformed", () => {
+    for (const bad of ["dist", [""], [3]]) {
+      const dir = monorepo();
+      writeFileSync(join(dir, "packages", "app", "themeguard.config.json"), config(bad));
+      const result = run(dir);
+      expect(result.code).toBe(EXIT_ERROR);
+      expect(result.out).toEqual([]);
+      expect(result.stderr).toContain(join(dir, "packages", "app", "themeguard.config.json"));
+      expect(result.stderr).toMatch(/"exclude"/);
+    }
+  });
+
+  it("does not read a nested config inside an already-excluded subtree", () => {
+    const dir = tree({
+      "src/theme.css": CLEAN,
+      "vendor/x/y.css": COLLIDING,
+      "vendor/x/themeguard.config.json": config(3),
+      "themeguard.config.json": config(["vendor"]),
+    });
+    const result = run(dir);
+    expect(result.code).toBe(EXIT_OK);
+  });
+
+  it("a directory argument at or below the nested config behaves as before", () => {
+    const dir = monorepo();
+    const result = run(join(dir, "packages", "app"));
+    expect(audited(result.out)).toEqual([join(dir, "packages", "app", "src", "t.css")]);
+    expect(result.err).toEqual(['themeguard: 1 file excluded by "exclude" in themeguard.config.json', "  excluded: dist (1 file)"]);
+    expect(result.code).toBe(EXIT_OK);
+  });
+
+  it("a nested config with no exclude key changes nothing", () => {
+    const dir = tree({
+      "a.css": COLLIDING,
+      "pkg/b.css": COLLIDING,
+      "pkg/themeguard.config.json": JSON.stringify({ "suppress-rule": [] }),
+    });
+    const result = run(dir);
+    expect(audited(result.out)).toEqual([join(dir, "a.css"), join(dir, "pkg", "b.css")]);
+    expect(result.err).toEqual([]);
+  });
+
+  it("still audits a file named on the command line under a nested exclude", () => {
+    const dir = monorepo();
+    const named = join(dir, "packages", "app", "dist", "b.css");
+    expect(audited(run(named).out)).toEqual([named]);
+  });
+});

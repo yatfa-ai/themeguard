@@ -359,6 +359,7 @@ import { readConsumers, type ConsumerSource } from "./consumers.js";
 import { DirectiveError } from "./directives.js";
 import {
   discoverCss,
+  excludePathsOf,
   foldPartials,
   isDirectory,
   type ExcludedFile,
@@ -921,8 +922,8 @@ const SKIPPED_LIST_CAP = 20;
  * skipped (no CSS `<style>` block) are counted in one note on `io.err`, then
  * named one per line (preprocessor ones first, capped at
  * {@link SKIPPED_LIST_CAP} with `and N more`), and returned so `--json` can
- * emit them as a trailing `skippedComponents` record. Files the nearest config's
- * `exclude` pruned from discovery are counted in a note of their own
+ * emit them as a trailing `skippedComponents` record. Files the `exclude` of the nearest config (and of any config in a
+ * subdirectory, for its own subtree) pruned from discovery are counted in a note of their own
  * ({@link reportExcluded}) and returned for the trailing `excluded` record.
  */
 function expandDirectories(
@@ -937,21 +938,25 @@ function expandDirectories(
   const skippedComponents = new Map<string, SkippedComponent>();
   // The config's `exclude`: every element any directory argument's config named
   // (label -> the files it pruned), and the pruned files themselves, once each.
-  const excludeCounts = new Map<string, Set<string>>();
+  const excludeCounts = new Map<string, ExcludeCount>();
   const excludedFiles = new Map<string, ExcludedFile>();
   for (const [index, path] of paths.entries()) {
     if (!isDirectory(path)) continue;
     let files: string[];
     try {
-      // The config consulted is the nearest at or above the DIRECTORY ARGUMENT
-      // (not each stylesheet's own): discovery runs before any file is read.
+      // The config governing the walk is the nearest at or above the
+      // DIRECTORY ARGUMENT; a config in a subdirectory of it adds its own
+      // elements for that subtree (discovery runs before any file is read).
       const exclude = excludesFor(path);
-      for (const e of exclude) if (!excludeCounts.has(e.label)) excludeCounts.set(e.label, new Set());
       const found = discoverCss(path, exclude);
       files = found.files;
+      for (const e of found.excludes) {
+        const key = excludeKey(e.config, e.label);
+        if (!excludeCounts.has(key)) excludeCounts.set(key, { config: e.config, label: e.label, files: new Set() });
+      }
       for (const f of found.excluded) {
         const abs = resolve(f.path);
-        excludeCounts.get(f.by)?.add(abs);
+        excludeCounts.get(excludeKey(f.config, f.by))?.files.add(abs);
         if (!excludedFiles.has(abs)) excludedFiles.set(abs, f);
       }
       for (const s of found.skipped) {
@@ -1042,16 +1047,27 @@ function expandDirectories(
 
 /**
  * The `exclude` elements the config governing the directory argument `dir`
- * names, resolved against that config's directory (the base `consumers` and
- * `suppress[].file` use). `[]` when no config governs it or it has no `exclude`
- * key — the byte-identical case. A malformed config throws {@link ConfigError}.
+ * (the nearest at or above it) names, resolved against that config's directory
+ * (the base `consumers` and `suppress[].file` use). `[]` when no config governs
+ * it or it has no `exclude` key — the byte-identical case. Configs in
+ * subdirectories are read by the walk itself ({@link discoverCss}). A
+ * malformed config throws {@link ConfigError}.
  */
 function excludesFor(dir: string): ExcludePath[] {
   const configPath = configPathAtOrAbove(dir);
-  if (configPath === null) return [];
-  const elements = readConfigDocument(configPath)?.exclude ?? [];
-  const base = dirname(configPath);
-  return elements.map((label) => ({ label, path: resolve(base, label) }));
+  return configPath === null ? [] : excludePathsOf(configPath);
+}
+
+/** One configured `exclude` element and the files it pruned. */
+interface ExcludeCount {
+  readonly config: string;
+  readonly label: string;
+  readonly files: Set<string>;
+}
+
+/** Counts are per (config, element): the same spelling in two configs is two elements. */
+function excludeKey(config: string, label: string): string {
+  return `${config}\0${label}`;
 }
 
 /**
@@ -1063,17 +1079,28 @@ function excludesFor(dir: string): ExcludePath[] {
  */
 function reportExcluded(
   io: CliIo,
-  counts: ReadonlyMap<string, ReadonlySet<string>>,
+  counts: ReadonlyMap<string, ExcludeCount>,
   files: ReadonlyMap<string, ExcludedFile>,
   explicit: ReadonlySet<string>,
 ): void {
   if (counts.size === 0) return;
   const plural = (n: number): string => `${n} ${n === 1 ? "file" : "files"}`;
-  const countOf = (label: string): number =>
-    [...(counts.get(label) ?? [])].filter((abs) => !explicit.has(abs)).length;
+  const countOf = (c: ExcludeCount): number => [...c.files].filter((abs) => !explicit.has(abs)).length;
   const total = [...files.keys()].filter((abs) => !explicit.has(abs)).length;
-  io.err(`themeguard: ${plural(total)} excluded by "exclude" in themeguard.config.json`);
-  for (const label of counts.keys()) io.err(`  excluded: ${label} (${plural(countOf(label))})`);
+  const configs = [...new Set([...counts.values()].map((c) => c.config))];
+  if (configs.length <= 1) {
+    io.err(`themeguard: ${plural(total)} excluded by "exclude" in themeguard.config.json`);
+    for (const c of counts.values()) io.err(`  excluded: ${c.label} (${plural(countOf(c))})`);
+    return;
+  }
+  // More than one config named elements: attribute each element to its file.
+  io.err(`themeguard: ${plural(total)} excluded by "exclude" in ${configs.length} themeguard.config.json files`);
+  for (const config of configs) {
+    io.err(`  ${config}:`);
+    for (const c of counts.values()) {
+      if (c.config === config) io.err(`    excluded: ${c.label} (${plural(countOf(c))})`);
+    }
+  }
 }
 
 /**

@@ -120,8 +120,10 @@
  * relative to the config's directory, `consumers`' validation (non-blank
  * strings, strict). Entries only — a file named on the command line is still
  * audited, and an excluded file an audited stylesheet `@import`s is still read
- * through its importer. The config consulted is the nearest at or above the
- * directory argument. See `expandDirectories` in the CLI.
+ * through its importer. The config governing the whole walk is the nearest at
+ * or above the directory argument; a config found in a SUBDIRECTORY of it
+ * during the walk adds its own elements for that subtree only (resolved
+ * against its own directory). See `expandDirectories` in the CLI.
  */
 
 import { readFileSync, statSync } from "node:fs";

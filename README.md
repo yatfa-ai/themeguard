@@ -1185,14 +1185,20 @@ each exit `2` naming the key and element, never ignored. It prunes **discovery e
   below the argument still applies.
 - A stylesheet that `@import`s an excluded file still reads it through its closure — no unresolved-import
   finding, and the vendored tokens still count. Exclusion is about entries, not composition.
-- Discovery runs before any stylesheet is read, so the config consulted is the one **nearest at or above the
-  directory argument** (the same walk as everywhere else, started at the argument), and its paths resolve
-  against that config's own directory. A nearer config in a subdirectory governs that subdirectory's
-  stylesheets when they are audited, but does not change what discovery pruned.
+- Discovery runs before any stylesheet is read, so the config that governs the whole walk is the one **nearest
+  at or above the directory argument** (the same walk as everywhere else, started at the argument), and its
+  paths resolve against that config's own directory. A `themeguard.config.json` found in a **subdirectory** of
+  the argument during the walk adds its own `exclude` elements, resolved against that config's directory and
+  applied to that subtree only (a nested config inside an already-excluded path is not read). The two combine
+  as a union, and a file both name is counted once. In a monorepo, a `packages/app/themeguard.config.json`
+  holding `{"exclude": ["dist"]}` makes `themeguard .` from the repo root skip `packages/app/dist` while still
+  auditing the root's own `dist/` — the same result as `themeguard packages/app`. A malformed nested `exclude`
+  exits `2` naming that config file and the element. Still literal paths only: no globs, no `.gitignore`.
 - A path that matches nothing is not an error (the repo may have no `dist/` yet), but it is named: a directory
   run with a non-empty `exclude` prints, on stderr, `themeguard: N files excluded by "exclude" in
   themeguard.config.json` and one `  excluded: <element> (N files)` line per element, so a typo reads
-  `excluded: dists (0 files)`. With `--json`, a final stdout line
+  `excluded: dists (0 files)`. When more than one config file named elements, the note attributes them: the header reads `in N
+  themeguard.config.json files` and each element is listed under the path of the config that named it. With `--json`, a final stdout line
   `{"excluded":[{"path":"dist/assets/index-9f8e7d.css","by":"dist"}]}` follows `skippedComponents` — path order,
   not capped, printed only when something was pruned. Without the key nothing changes, byte for byte.
 
