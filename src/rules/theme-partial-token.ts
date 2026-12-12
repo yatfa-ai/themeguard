@@ -163,6 +163,9 @@ export function themePartialTokenRule(
   >();
 
   for (const theme of resolved.themes) {
+    // A daisyUI plugin theme is merged over daisyUI's own built-in theme, which
+    // may supply a name this sheet's view lacks — absence there is not known.
+    if (resolved.pluginThemes.includes(theme)) continue;
     for (const token of resolved.tokensFor(theme)) {
       if (token.kind !== "unresolved") continue;
       const missing = token.missingReference;

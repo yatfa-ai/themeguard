@@ -1570,6 +1570,16 @@ export function formatReport(
     const nonColor = byKind("non-color");
     const registered = theme.registered ?? [];
     const label = theme.implicit === true ? `${theme.theme} (implicit)` : theme.theme;
+    if (theme.plugin === true) {
+      // A daisyUI plugin theme is merged over daisyUI's own built-in theme of
+      // that name, so what it does not write is not known to come from :root:
+      // the row states what it declares and asserts no inheritance.
+      lines.push(
+        `  ${label}: daisyUI plugin theme — declares ${theme.overridden.length} of ${theme.baseTokens} base tokens; ` +
+          `the rest is merged from daisyUI's own theme, not inherited from :root.`,
+      );
+      continue;
+    }
     // Registered names (an `@property` initial value flows in) are a third
     // bucket, appended only when present so a sheet with no registrations
     // prints exactly what it always did.
