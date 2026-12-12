@@ -253,6 +253,26 @@ export function configPathFor(cssPath: string): string | null {
 }
 
 /**
+ * The `themeguard.config.json` inside `dir` itself, or null when there is none.
+ * The one stat the ancestor walk ({@link configPathAtOrAbove}) and discovery's
+ * nested-config lookup share: absence (ENOENT) is the answer `null`, any other
+ * stat failure is a {@link ConfigError} naming the candidate — never a skip.
+ */
+export function configInDir(dir: string): string | null {
+  const candidate = join(dir, CONFIG_FILENAME);
+  try {
+    statSync(candidate);
+  } catch (error) {
+    if ((error as { code?: string }).code === "ENOENT") return null;
+    throw new ConfigError(
+      candidate,
+      `could not be read — ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return candidate;
+}
+
+/**
  * The same walk started at a DIRECTORY: `dir` itself first, then each parent.
  * {@link configPathFor} is this walk begun at a stylesheet's directory; a
  * directory argument's discovery (`exclude`, see {@link ConfigDocument}) begins
@@ -261,22 +281,11 @@ export function configPathFor(cssPath: string): string | null {
 export function configPathAtOrAbove(start: string): string | null {
   let dir = resolve(start);
   for (;;) {
-    const candidate = join(dir, CONFIG_FILENAME);
-    try {
-      statSync(candidate);
-    } catch (error) {
-      if ((error as { code?: string }).code !== "ENOENT") {
-        throw new ConfigError(
-          candidate,
-          `could not be read — ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
-      const parent = dirname(dir);
-      if (parent === dir) return null; // the filesystem root — no config anywhere up the tree
-      dir = parent;
-      continue;
-    }
-    return candidate;
+    const candidate = configInDir(dir);
+    if (candidate !== null) return candidate;
+    const parent = dirname(dir);
+    if (parent === dir) return null; // the filesystem root — no config anywhere up the tree
+    dir = parent;
   }
 }
 
