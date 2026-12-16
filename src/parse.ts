@@ -1401,6 +1401,104 @@ export function operatorAttributePalettes(scopes: readonly Scope[]): OperatorAtt
 }
 
 /**
+ * EVERY selector, in scope order and deduplicated, that writes a restated
+ * palette on a compound carrying BOTH a class AND an attribute the parser does
+ * not read as a theme — `[data-skin="night"].compact`,
+ * `.compact[data-theme^="dark"]`, `html[data-skin=night].compact`,
+ * `:root[data-skin=night].compact`, `:host([data-skin=night].compact)` — at
+ * the palette-variant bar the unnamed-class and unnamed-attribute refusals
+ * use; `[]` when none qualifies.
+ *
+ * Each existing reader sees half of such a compound: the class reader
+ * ({@link classThemeSubject}) finds one class and no attribute, the attribute
+ * readers ({@link attributeThemeSubject}, {@link operatorAttributeSubject})
+ * find a leftover class in the remainder, and {@link multiClassPaletteSelectors}
+ * requires two classes — so the block is dropped from every theme table
+ * (bare / `html` / `body`) or folded last-wins into the base (`:root[...]`),
+ * and the sheet passes. Refusing is deliberately NOT reading: a compound is
+ * not a theme name, so neither half stands for the palette. The cure that
+ * already works is naming the attribute
+ * ({@link ParseOptions.themeAttributes}), after which the compound classifies
+ * as a theme scope and never reaches this reader.
+ *
+ * A selector qualifies when it is a single compound, read with the SAME
+ * preprocessing the sibling readers apply ({@link readSubjectCompound}), on a
+ * bare, `html`, `body` or `:root` subject that carries at least one class and
+ * at least one `[name<op>value]` attribute, none of which is a name the parser
+ * recognises (`data-theme` / `data-bs-theme` spelled with `=`; a configured
+ * name makes the compound a theme scope, which this reader never sees), and the
+ * scope restates the base palette at the bar the siblings use: at least half
+ * of its names, plus {@link PALETTE_VARIANT_MIN_OVERLAP} of them unless the
+ * scope is `root`-kind. Descendant combinators are not compounds
+ * (`[data-skin=night] .compact` stays a component); blocks inside a
+ * colour-scheme media query keep their reading; the base is measured with
+ * the candidate compounds left out ({@link classAttributeBaseNames}); and
+ * sheets with an empty base never qualify.
+ */
+export function classAttributeCompoundPaletteSelectors(scopes: readonly Scope[]): string[] {
+  const found: string[] = [];
+  const baseNames = classAttributeBaseNames(scopes);
+  if (baseNames.size === 0) return found;
+  for (const scope of scopes) {
+    if (scope.kind !== "other" && !(scope.kind === "root" && scope.colorScheme === undefined))
+      continue;
+    const restated = restatedBaseCount(scope, baseNames);
+    if (restated === 0) continue;
+    if (scope.kind !== "root" && restated < PALETTE_VARIANT_MIN_OVERLAP) continue;
+    // A selector list opens one scope; each member is read on its own.
+    for (const member of splitSelectorList(scope.matchedSelector)) {
+      if (!classAttributeCompoundSubject(member)) continue;
+      const normalised = member.replace(/\s+/g, " ").trim();
+      if (!found.includes(normalised)) found.push(normalised);
+    }
+  }
+  return found;
+}
+
+/**
+ * The names the BASE palette declares, with every multi-class and every
+ * class-plus-attribute compound scope left out: the measure
+ * {@link classAttributeCompoundPaletteSelectors} takes, so a candidate's own
+ * names never count towards the palette it is measured against (a `:root`-
+ * prefixed compound classifies `root` and would otherwise join the base).
+ */
+function classAttributeBaseNames(scopes: readonly Scope[]): Set<string> {
+  const compounds = scopes.filter(
+    (scope) =>
+      !splitSelectorList(scope.matchedSelector).some(
+        (member) => multiClassCompoundSubject(member) || classAttributeCompoundSubject(member),
+      ),
+  );
+  return basePaletteNames(compounds);
+}
+
+/**
+ * Whether a selector's subject compound carries at least one class AND at
+ * least one `[name<op>value]` attribute, none of them a recognised theme
+ * attribute, on a bare, `html`, `body` or `:root` subject — the compound the
+ * class and attribute readers each see half of. Run with the SAME
+ * preprocessing ({@link readSubjectCompound}), string blanking and
+ * pseudo-class removal the siblings apply; an attribute without an
+ * `<op>value` part (`[data-skin]`) is not read, as in
+ * {@link attributeThemeSubject}.
+ */
+function classAttributeCompoundSubject(selector: string): boolean {
+  const subjectRest = readSubjectCompound(selector);
+  if (subjectRest === null) return false;
+  const rest = blankStrings(subjectRest);
+  const attributes = rest.match(/\[[^\]]*\]/g) ?? [];
+  if (attributes.length === 0) return false;
+  for (const attribute of attributes) {
+    const m = attribute.match(attributeTokenRegex("name-operator", true));
+    if (!m) return false;
+    // `data-theme=` / `data-bs-theme=` keep the theme reading they have.
+    if (m[2] === "=" && /^data-(?:bs-)?theme$/.test(m[1] as string)) return false;
+  }
+  const remainder = attributes.reduce((acc, a) => acc.replace(a, ""), rest).replace(/::?[\w-]+/g, "");
+  return /^(?:[hH][tT][mM][lL]|[bB][oO][dD][yY])?(?:\.[\w-]+)+$/.test(remainder);
+}
+
+/**
  * The attributes of a selector whose subject is one or more `[name<op>value]`
  * on a bare, `html`, `body` or `:root` subject — at least one with an operator
  * other than `=` — or `null`: the operator twin of {@link attributeThemeSubject},
