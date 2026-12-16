@@ -306,6 +306,19 @@ file, the file); rewrite it as one block per value with `=` (`[data-theme="dark"
 unrecognised attribute in `themeAttributes`. Smaller blocks (`[class*="btn-"] { --pad: 2rem; }`,
 `[data-size^="l"] { … }`) keep today's reading.
 
+Likewise refused: a full palette written on a MULTI-CLASS compound — `html.dark.compact`,
+`.dark.compact`, `.compact.dark`, `body.dark.compact`, `:host(.dark.compact)`, or a
+`:root`-prefixed one (`:root.dark-theme.compact`). themeguard reads a theme class one at a time, so a
+second class on the same compound makes the block unread: a bare/html/body spelling reaches no theme
+table and a `:root`-prefixed one folds last-wins into the base — either way the palette goes unaudited
+(a compound is not a theme name, so `themes` cannot stand for it). Once such a bare, `html`, `body`,
+`:root` or `:host(...)` compound restates at least half of the base palette (and at least three of its
+names) — the same bar again — themeguard exits 2 naming the selector; write one block per class
+(`.dark { … }` beside the second class's own block), or name the palette's single class in `themes`.
+Smaller blocks (`html.dark.compact { --x: 1px; }`, `.btn.primary { --pad: 2rem; }`) keep today's
+reading, as do combinators (`html.dark .compact.x` is a component, not a compound) and compounds
+carrying an attribute (`[data-theme=dark].compact` already reads as that theme).
+
 The attribute form is recognised under two built-in attribute names, `data-theme` and Bootstrap 5.3's
 `data-bs-theme` (`[data-bs-theme=dark]`, quoted or not): the theme is the attribute value, so `light` /
 `dark` land in the same tables whichever spelling is used, and a compound subject such as

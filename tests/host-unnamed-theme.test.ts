@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EXIT_ERROR, EXIT_FINDINGS, EXIT_OK } from "../src/cli.js";
+import { EXIT_ERROR, EXIT_FINDINGS } from "../src/cli.js";
 import {
   parseStylesheet,
   unrecognisedAttributeTheme,
@@ -170,19 +170,21 @@ describe("criterion 5 — a shape :host() cannot read declines without refusing"
   });
 });
 
-describe("residual — a MULTI-class compound on :host() is still outside the refusal", () => {
-  // `:host(.dark-theme.compact)` audits a silent pass (exit 0): reading a
-  // compound with SEVERAL classes is a change to the class reader's subject
-  // shape, not to this slice's shared unwrap. Its `:root.dark-theme.compact`
-  // twin is not refused either on main — as a `:root` spelling it folds
-  // last-wins into the base scope and reports the collision there. Pinned so
-  // widening the subject shape later flips this test deliberately.
-  it(":host(.dark-theme.compact) stays a silent pass with its scope unread", () => {
+describe("residual — a MULTI-class compound is now refused beside the single-class one", () => {
+  // The multi-class slice (see tests/multi-class-compound-palette.test.ts)
+  // widened the refusal, not the readers: the subject readers stay
+  // single-class (`classThemeSubject` still answers null here), so the scope
+  // shape below is unchanged — the `other` scope is simply refused at the
+  // palette-variant bar instead of passing silently, and the `:root` twin no
+  // longer folds its dark palette into the base. This pin FLIPPED with that
+  // slice: it used to assert the silent pass.
+  it(":host(.dark-theme.compact) is refused with its scope still unread", () => {
     const scopes = parseStylesheet(`:host { ${BASE} }\n:host(.dark-theme.compact) { ${DARK} }`).scopes;
     expect(scopes.map((s) => `${s.kind}/${s.theme ?? "-"}`)).toEqual(["root/-", "other/-"]);
     expect(unrecognisedClassTheme(scopes)).toBeNull();
     const r = runSheet(sheet(":host(.dark-theme.compact)"));
-    expect(r.code).toBe(EXIT_OK);
-    expect(r.stdout).toContain("No findings.");
+    expect(r.code).toBe(EXIT_ERROR);
+    expect(r.stderr).toContain("multi-class compound");
+    expect(r.stderr).toContain(":host(.dark-theme.compact)");
   });
 });

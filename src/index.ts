@@ -139,6 +139,7 @@ export {
 
 export {
   descendantPaletteThemes,
+  multiClassPaletteSelectors,
   operatorAttributePalettes,
   parseStylesheet,
   registeredInitialValues,

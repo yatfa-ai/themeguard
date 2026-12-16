@@ -151,6 +151,7 @@ import {
   type UnresolvedImport,
   unrecognisedAttributeThemes,
   unrecognisedClassThemes,
+  multiClassPaletteSelectors,
 } from "./parse.js";
 
 /**
@@ -298,6 +299,20 @@ function rootStatePaletteError(selectors: readonly string[], path: string): Conf
   return new LoaderRefusalError(
     path,
     `a palette written on :root under a state: ${selectors.join(", ")} — themeguard reads :root as the base scope, so this palette is folded into the base and was not audited — write it on a recognised spelling (\`:root.dark\`, \`[data-theme=dark]\`, or a \`prefers-color-scheme\` block).`,
+  );
+}
+
+/**
+ * The refusal for a full palette written on a MULTI-class compound
+ * (`html.dark.compact`, `:root.dark-theme.compact`, `:host(.dark.compact)`):
+ * themeguard reads a theme class ONE at a time, so a compound is neither a
+ * theme scope nor — on `:root` — kept out of the base fold. At the
+ * palette-variant bar the unread palette is refused, not passed.
+ */
+function multiClassPaletteError(selectors: readonly string[], path: string): ConfigError {
+  return new LoaderRefusalError(
+    path,
+    `a palette written on a multi-class compound: ${selectors.join(", ")} — themeguard reads a theme class one at a time, so this compound names no theme: the palette (restating the base at the variant bar — at least half of the base palette's names, at least three) was not audited — write one block per class (\`.dark { … }\` beside \`.compact { … }\`), or name the palette's single class in themeguard.config.json: {"themes": [...]}.`,
   );
 }
 
@@ -581,6 +596,13 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
   const stateful = rootStatePaletteSelectors(sheet.scopes);
   if (stateful.length > 0) {
     throw rootStatePaletteError(stateful, configPath);
+  }
+  // A full palette written on a MULTI-class compound (`html.dark.compact`,
+  // `:root.dark-theme.compact`) is neither read as a theme nor — on `:root` —
+  // kept out of the base; refused at the same bar rather than passed.
+  const multiClass = multiClassPaletteSelectors(sheet.scopes);
+  if (multiClass.length > 0) {
+    throw multiClassPaletteError(multiClass, configPath);
   }
   // A full palette under an attribute operator other than `=` is neither read
   // as a theme nor (for `:root[…]`) kept out of the base; refused at the same bar.
