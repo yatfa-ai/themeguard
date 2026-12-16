@@ -138,6 +138,7 @@ export {
 } from "./color.js";
 
 export {
+  classAttributeCompoundPaletteSelectors,
   descendantPaletteThemes,
   multiClassPaletteSelectors,
   operatorAttributePalettes,

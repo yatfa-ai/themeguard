@@ -296,20 +296,16 @@ describe("the boundary pins — shapes outside this slice keep today's reading",
     }
   });
 
-  it("a compound carrying an attribute is the attribute readers' domain, still today's reading", () => {
+  it("a compound carrying an attribute is not this refusal's: the class-and-attribute refusal owns it", () => {
     // The attribute readers decline any compound carrying a class beside the
     // attribute, and this slice takes class-only compounds, so the
-    // operator-carried spelling stays a silent pass and the unnamed
-    // attribute-carried one keeps its base fold — pinned so widening either
-    // reader later flips these deliberately.
-    const operatorSheet = sheet("[data-theme^=dark].compact.foo");
-    const { code, stdout } = runSheet(operatorSheet);
-    expect(code).toBe(EXIT_OK);
-    expect(stdout).toContain("No findings.");
-    const attributeSheet = sheet(":root[data-skin=night].compact.foo");
-    const attr = runSheet(attributeSheet);
-    expect(attr.code).toBe(EXIT_FINDINGS);
-    expect(attr.stdout).toContain('theme "root"');
-    expect(attr.stdout).not.toContain("multi-class");
+    // class-plus-attribute compound reaches the class-and-attribute refusal
+    // (tests/class-attribute-compound-palette.test.ts) — never this one.
+    for (const selector of ["[data-theme^=dark].compact.foo", ":root[data-skin=night].compact.foo"]) {
+      const { code, err } = runSheet(sheet(selector));
+      expect(code).toBe(EXIT_ERROR);
+      expect(err.join("\n")).toContain("class-and-attribute compound");
+      expect(err.join("\n")).not.toContain("multi-class");
+    }
   });
 });

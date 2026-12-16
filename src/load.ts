@@ -151,6 +151,7 @@ import {
   type UnresolvedImport,
   unrecognisedAttributeThemes,
   unrecognisedClassThemes,
+  classAttributeCompoundPaletteSelectors,
   multiClassPaletteSelectors,
 } from "./parse.js";
 
@@ -313,6 +314,20 @@ function multiClassPaletteError(selectors: readonly string[], path: string): Con
   return new LoaderRefusalError(
     path,
     `a palette written on a multi-class compound: ${selectors.join(", ")} — themeguard reads a theme class one at a time, so this compound names no theme: the palette (restating the base at the variant bar — at least half of the base palette's names, at least three) was not audited — write one block per class (\`.dark { … }\` beside \`.compact { … }\`), or name the palette's single class in themeguard.config.json: {"themes": [...]}.`,
+  );
+}
+
+/**
+ * The refusal for a full palette written on a compound carrying BOTH a class
+ * and an attribute nothing recognises (`[data-skin="night"].compact`,
+ * `:root[data-skin=night].compact`): the class reader and the attribute
+ * readers each see half of it, so the palette is dropped from every theme
+ * table or, on `:root`, folded last-wins into the base — never audited.
+ */
+function classAttributeCompoundPaletteError(selectors: readonly string[], path: string): ConfigError {
+  return new LoaderRefusalError(
+    path,
+    `a palette written on a class-and-attribute compound: ${selectors.join(", ")} — themeguard reads a class or an attribute as a theme, never a compound of both, so this palette (restating the base at the variant bar — at least half of the base palette's names, at least three) was not audited — name the attribute in themeguard.config.json: {"themeAttributes": [...]}, or write the palette on the attribute alone (\`[data-skin="night"] { … }\`).`,
   );
 }
 
@@ -603,6 +618,13 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
   const multiClass = multiClassPaletteSelectors(sheet.scopes);
   if (multiClass.length > 0) {
     throw multiClassPaletteError(multiClass, configPath);
+  }
+  // A full palette written on a compound of a class AND an unrecognised
+  // attribute (`[data-skin=night].compact`) is read by neither the class nor
+  // the attribute readers; refused at the same bar rather than passed.
+  const classAttribute = classAttributeCompoundPaletteSelectors(sheet.scopes);
+  if (classAttribute.length > 0) {
+    throw classAttributeCompoundPaletteError(classAttribute, configPath);
   }
   // A full palette under an attribute operator other than `=` is neither read
   // as a theme nor (for `:root[…]`) kept out of the base; refused at the same bar.
