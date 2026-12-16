@@ -1114,6 +1114,65 @@ export function rootStatePaletteSelectors(scopes: readonly Scope[]): string[] {
 }
 
 /**
+ * EVERY selector, in scope order and deduplicated, that writes a restated
+ * palette on a MULTI-class compound — `html.dark.compact`, `.dark.compact`,
+ * `body.theme-dark.compact`, `:root.dark-theme.compact`,
+ * `:host(.dark.compact)` — at the palette-variant bar the unnamed-class and
+ * unnamed-attribute refusals use; `[]` when none qualifies.
+ *
+ * The class-theme reader ({@link classThemeSubject}, like {@link classThemeOf})
+ * sees ONE class, so a second class on the same compound makes the block
+ * unread: a bare/html/body spelling classifies `other` and its declarations
+ * reach no theme table, while a `:root`-prefixed one folds last-wins into the
+ * base table — the dark palette overwrites the light one, reporting the base's
+ * collision under `root` or erasing it. Refusing is deliberately NOT reading:
+ * a compound is not a theme name ({@link ParseOptions.themes} takes class
+ * names, one per entry), so neither half of the compound can stand for the
+ * palette; this only stops the audit calling an unread palette a pass.
+ *
+ * A scope qualifies when one selector of its prelude is a single compound
+ * whose subject — read with the SAME preprocessing
+ * {@link classThemeSubject} applies: combinator split, `:host()` /
+ * `:host-context()` unwrapping, negation and functional-argument stripping —
+ * carries TWO OR MORE classes on a bare, `html`, `body` or `:root` subject
+ * (a `:host(<compound>)` argument counting as that subject), and the scope
+ * restates at least half of the base palette's names AND at least
+ * {@link PALETTE_VARIANT_MIN_OVERLAP} of them. The one-class-plus-attribute
+ * compound (`[data-theme=dark].compact`) never qualifies: an attribute token
+ * survives the preprocessing, so a recognised attribute there is read by
+ * {@link classifyOne} as the theme it names — and every compound carrying an
+ * attribute keeps today's reading, whatever the attribute spells (the
+ * attribute readers take attribute-only subjects). Descendant combinators are
+ * not compounds (`html.dark .compact.x` stays a component); blocks inside a
+ * colour-scheme media query keep their reading (the resolver lifts
+ * conditioned `root` scopes into the scheme theme's own table); and sheets
+ * with an empty base never qualify.
+ */
+export function multiClassPaletteSelectors(scopes: readonly Scope[]): string[] {
+  const found: string[] = [];
+  const baseNames = basePaletteNames(scopes);
+  if (baseNames.size === 0) return found;
+  for (const scope of scopes) {
+    // `other` scopes (bare/html/body compounds) reach no theme table; an
+    // UNCONDITIONED `root` scope (`:root.dark-theme.compact`) folds last-wins
+    // into the base. A `:root` compound under a colour-scheme condition is
+    // already read — the resolver builds the scheme theme's table from it —
+    // so it keeps that reading, exactly as {@link rootStatePaletteSelectors}
+    // leaves conditioned blocks alone.
+    if (scope.kind !== "other" && !(scope.kind === "root" && scope.colorScheme === undefined))
+      continue;
+    if (restatedBaseCount(scope, baseNames) < PALETTE_VARIANT_MIN_OVERLAP) continue;
+    // A selector list opens one scope; each member is read on its own.
+    for (const member of splitSelectorList(scope.matchedSelector)) {
+      if (!multiClassCompoundSubject(member)) continue;
+      const normalised = member.replace(/\s+/g, " ").trim();
+      if (!found.includes(normalised)) found.push(normalised);
+    }
+  }
+  return found;
+}
+
+/**
  * Whether ONE `root`-kind selector is `:root` narrowed by a STATE: a single
  * compound that, once negations and `:is()`/`:where()` groupings are removed
  * (the preprocessing {@link classifyOne} runs), still names `:root` and carries
@@ -1397,6 +1456,35 @@ function classThemeSubject(selector: string): string | null {
   const bare = blankStrings(rest).replace(/::?[\w-]+/g, "");
   const m = bare.match(/^(?:[hH][tT][mM][lL]|[bB][oO][dD][yY])?\.([\w-]+)$/);
   return m ? (m[1] as string) : null;
+}
+
+/**
+ * Whether a selector's subject compound carries TWO OR MORE classes on a
+ * bare, `html`, `body` or `:root` subject (a `:host(<compound>)` or
+ * `:host-context(<compound>)` argument counting as that subject) — the
+ * multi-class twin of {@link classThemeSubject}'s one-class read, run with the
+ * SAME preprocessing: combinator split, `:host()` / `:host-context()`
+ * unwrapping, negation and functional-argument stripping, string blanking,
+ * pseudo-classes and pseudo-elements removed. `:root` strips away with the
+ * pseudo-classes, exactly as it does for the one-class reader, so `:root.a.b`
+ * and `.a.b` read alike. An attribute token survives the preprocessing, so a
+ * compound carrying one (`[data-theme=dark].compact.foo`) is never this
+ * subject — a compound carrying an attribute keeps today's reading, whatever
+ * the attribute spells.
+ */
+function multiClassCompoundSubject(selector: string): boolean {
+  const raw = selector.trim();
+  const compounds = splitCombinators(raw);
+  if (compounds.length !== 1) return false;
+  const hostContext = hostContextArgument(compounds[0]);
+  if (hostContext !== null) return multiClassCompoundSubject(hostContext);
+  const hostArg = hostArgument(compounds[0]);
+  if (hostArg !== null) return multiClassCompoundSubject(hostArg);
+  const subject = stripNegations(compounds[0]);
+  const { rest: grouped } = extractMatchesAny(subject);
+  const rest = stripFunctionalArgs(grouped);
+  const bare = blankStrings(rest).replace(/::?[\w-]+/g, "");
+  return /^(?:[hH][tT][mM][lL]|[bB][oO][dD][yY])?(?:\.[\w-]+){2,}$/.test(bare);
 }
 
 /**
