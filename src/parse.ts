@@ -805,13 +805,31 @@ function stripFunctionalArgs(compound: string): string {
  * the closing paren ending the compound), or `null` for any other shape —
  * `:host-context(.a):hover` and an unclosed argument list decline (and
  * `:host-context(.a) .b` never reaches here: the combinator split already made
- * it two compounds). The one place both the classifier and the unnamed-theme
- * refusal read the argument from, so they cannot disagree about which
- * spellings carry a theme.
+ * it two compounds). Read by both the classifier and the unnamed-theme
+ * refusal, exactly as its `:host()` sibling {@link hostArgument} is, so the
+ * two cannot disagree about which spellings carry a theme.
  */
 function hostContextArgument(compound: string): string | null {
   const text = compound.trim();
   if (!/^:host-context\s*\(/i.test(blankStrings(text))) return null;
+  const open = text.indexOf("(");
+  if (closingParen(text, open) !== text.length - 1) return null;
+  return text.slice(open + 1, -1);
+}
+
+/**
+ * The argument of a compound that is EXACTLY `:host(<arg>)` (case-folded, the
+ * closing paren ending the compound), or `null` for any other shape —
+ * `:host(.a):hover` and an unclosed argument list decline. The sibling of
+ * {@link hostContextArgument}, reading the same thing `classifyOne` reads:
+ * the argument of `:host()` is the host element's own compound, so the
+ * unnamed-theme refusals read a class or attribute palette written there
+ * through it exactly as they read a `:host-context(<arg>)` palette — the
+ * classifier already treats the two spellings alike.
+ */
+function hostArgument(compound: string): string | null {
+  const text = compound.trim();
+  if (!/^:host\s*\(/i.test(blankStrings(text))) return null;
   const open = text.indexOf("(");
   if (closingParen(text, open) !== text.length - 1) return null;
   return text.slice(open + 1, -1);
@@ -1298,7 +1316,9 @@ function operatorAttributeSubject(
  * candidate, or `null`: one or more `[name=value]` on a bare, `html`, `body`
  * or `:root` subject (pseudo-classes ignored), after the SAME preprocessing
  * {@link classThemeSubject} runs. With several attributes the result is their
- * names joined by {@link COMPOUND_NAME_SEPARATOR}. The name check is the
+ * names joined by {@link COMPOUND_NAME_SEPARATOR}. A `:host(<compound>)` or
+ * `:host-context(<compound>)` subject is read through its argument, exactly as
+ * {@link classifyOne} reads it. The name check is the
  * caller's: recognised names never reach it as `root`/`other` scopes, since
  * they classify as themes (a compound naming a built-in one is refused here
  * too, so it keeps that reading even if it ever did).
@@ -1309,6 +1329,10 @@ function attributeThemeSubject(selector: string): string | null {
   if (compounds.length !== 1) return null;
   const hostContext = hostContextArgument(compounds[0]);
   if (hostContext !== null) return attributeThemeSubject(hostContext);
+  // `:host([data-skin=night])` carries the same attribute in the argument,
+  // read through it exactly as the classifier does.
+  const hostArg = hostArgument(compounds[0]);
+  if (hostArg !== null) return attributeThemeSubject(hostArg);
   const subject = stripNegations(compounds[0]);
   const { rest: grouped } = extractMatchesAny(subject);
   const rest = blankStrings(stripFunctionalArgs(grouped));
@@ -1343,15 +1367,21 @@ const COMPOUND_NAME_SEPARATOR = "\0";
  * argument stripping, string blanking — then reads the one-class-on-
  * bare/html/body/:root shape {@link classThemeOf} reads, WITHOUT the name
  * check: the built-in pair and any configured name are both recognised
- * themes, and this function's caller judges the name.
+ * themes, and this function's caller judges the name. A `:host(<compound>)`
+ * or `:host-context(<compound>)` subject is read through its argument,
+ * exactly as {@link classifyOne} reads it.
  */
 function classThemeSubject(selector: string): string | null {
   const raw = selector.trim();
   const compounds = splitCombinators(raw);
   if (compounds.length !== 1) return null;
-  // `:host-context(.dark-theme)` names its theme in the argument, as `:host()` does.
+  // `:host-context(.dark-theme)` names its theme in the argument, and so does
+  // `:host(.dark-theme)` — the argument of `:host()` is the host element's own
+  // compound, read through it exactly as the classifier does.
   const hostContext = hostContextArgument(compounds[0]);
   if (hostContext !== null) return classThemeSubject(hostContext);
+  const hostArg = hostArgument(compounds[0]);
+  if (hostArg !== null) return classThemeSubject(hostArg);
   const subject = stripNegations(compounds[0]);
   const { rest: grouped } = extractMatchesAny(subject);
   const rest = stripFunctionalArgs(grouped);

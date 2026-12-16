@@ -198,7 +198,8 @@ the whole selector must be the bare element, case-folded — and the boundaries 
   (a judgement: `:host-context(X)` matches the host or any ancestor matching `X`, and it is read as exactly the
   same theme as `:host(X)` — ancestor-or-self is not modelled; an argument naming no theme —
   `:host-context(html)`, `:host-context(:root)`, `:host-context(.card)` — stays out of every table, and an
-  unnamed class there is refused like any other, pointing at the `themes` key). `::slotted()`, `:host .child`
+  unnamed class or attribute there — on `:host(X)` or `:host-context(X)` alike — is refused like any other,
+  pointing at the `themes` key). `::slotted()`, `:host .child`
   and `:host(.a) .b` are **not** base — they keep their current reading. `:root, :host { … }` is still one base scope.
 
 An OS-preference palette is a theme of its own, not a shadow over the base. `@media
