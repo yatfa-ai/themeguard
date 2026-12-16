@@ -1245,8 +1245,9 @@ export interface OperatorAttributePalette {
  * EVERY block, in scope order and deduplicated by selector and file, that writes a
  * restated palette under an attribute selector spelled with an operator other
  * than `=` — `[data-theme^="dark"]`, `:root[data-theme*=dark]`,
- * `[data-mode~="dark"]`, `|=`, `$=` — at the palette-variant bar the
- * unnamed-class and unnamed-attribute refusals use; `[]` when none qualifies.
+ * `[data-mode~="dark"]`, `:host([data-theme^=dark])`, `|=`, `$=` — at the
+ * palette-variant bar the unnamed-class and unnamed-attribute refusals use;
+ * `[]` when none qualifies.
  *
  * Those operators select a SET of values, not one theme, so they are
  * deliberately not read as themes (kind `other`, theme `null`; a `:root`-
@@ -1255,7 +1256,9 @@ export interface OperatorAttributePalette {
  *
  * A scope qualifies when its subject is a single compound of bare, `html`,
  * `body` or `:root` carrying only `[attr<op>value]` attributes (the `i`/`s`
- * case flag allowed), at least one with a non-`=` operator, and it restates
+ * case flag allowed), at least one with a non-`=` operator — a `:host(<compound>)`
+ * or `:host-context(<compound>)` subject being read through its argument, exactly
+ * as {@link classifyOne} reads it — and it restates
  * the base palette at the same bar {@link unrecognisedAttributeThemes} uses:
  * at least half of its names, plus {@link PALETTE_VARIANT_MIN_OVERLAP} of them
  * unless the scope is `root`-kind. A sheet with an empty base never qualifies.
@@ -1285,7 +1288,9 @@ export function operatorAttributePalettes(scopes: readonly Scope[]): OperatorAtt
  * The attributes of a selector whose subject is one or more `[name<op>value]`
  * on a bare, `html`, `body` or `:root` subject — at least one with an operator
  * other than `=` — or `null`: the operator twin of {@link attributeThemeSubject},
- * run with the same preprocessing. Pure-`=` subjects are that function's.
+ * run with the same preprocessing. A `:host(<compound>)` or
+ * `:host-context(<compound>)` subject is read through its argument, exactly as
+ * {@link classifyOne} reads it. Pure-`=` subjects are that function's.
  */
 function operatorAttributeSubject(
   selector: string,
@@ -1295,6 +1300,10 @@ function operatorAttributeSubject(
   if (compounds.length !== 1) return null;
   const hostContext = hostContextArgument(compounds[0]);
   if (hostContext !== null) return operatorAttributeSubject(hostContext);
+  // `:host([data-theme^=dark])` carries the same attribute in the argument,
+  // read through it exactly as the classifier does.
+  const hostArg = hostArgument(compounds[0]);
+  if (hostArg !== null) return operatorAttributeSubject(hostArg);
   const subject = stripNegations(compounds[0]);
   const { rest: grouped } = extractMatchesAny(subject);
   const rest = blankStrings(stripFunctionalArgs(grouped));

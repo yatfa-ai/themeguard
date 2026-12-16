@@ -296,9 +296,10 @@ conditional override (`:root:has(#dark:checked) { --accent: red; }`), negation-o
 
 Likewise refused: a full palette written under an attribute selector with an operator other than `=` —
 `[data-theme^="dark"]`, `[data-theme*=dark]`, `:root[data-theme~=dark]`, an unconfigured
-`[data-mode~="dark"]` (`~= ^= $= *= |=`, case flag allowed). Those are not read as themes (below), so a
+`[data-mode~="dark"]`, `:host([data-theme^="dark"])` over a `:host` base (`~= ^= $= *= |=`, case flag
+allowed). Those are not read as themes (below), so a
 bare block never reaches a theme table and a `:root[…]` block folds last-wins into the base: either way
-the palette goes unaudited. Once such a bare, `html` or `body` block restates at least half of the base
+the palette goes unaudited. Once such a bare, `html`, `body` or `:host(...)` block restates at least half of the base
 palette (and at least three of its names), or a `:root[…]` block restates at least half — the same bar
 again — themeguard exits 2 naming the selector, the operator and the attribute (and, for an imported
 file, the file); rewrite it as one block per value with `=` (`[data-theme="dark"]`), or name an
