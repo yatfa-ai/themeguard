@@ -835,6 +835,39 @@ function hostArgument(compound: string): string | null {
   return text.slice(open + 1, -1);
 }
 
+/**
+ * The subject `rest` shared by the unnamed-theme refusals' readers — the
+ * compound {@link classThemeSubject}, {@link attributeThemeSubject},
+ * {@link operatorAttributeSubject} and {@link multiClassCompoundSubject} all
+ * read a subject through — or `null` when `selector` is not exactly one
+ * compound. Runs the SAME preprocessing {@link classifyOne} runs on the
+ * subject: combinator split (`selector` trimmed first), then, on the one
+ * compound, negation stripping, `:is()`/`:where()` grouping via
+ * {@link extractMatchesAny} (the caller reads `rest`) and functional-argument
+ * stripping, in that order. String contents are NOT blanked here: each
+ * caller blanks as its own tail needs, exactly as it did before the fold.
+ *
+ * A `:host-context(<compound>)` or `:host(<compound>)` subject is read
+ * through its argument, exactly as {@link classifyOne} reads it: the argument
+ * of `:host()` is the host element's own compound, and the argument of
+ * `:host-context()` names the theme the host sits under, so both refusals
+ * read a class or attribute palette written there through the argument — the
+ * classifier already treats the two spellings alike. The unwrapping recurses
+ * (an argument may itself be `:host(...)`-shaped), and a compound that is not
+ * exactly one compound after an unwrap declines with `null`, the same shape
+ * every caller's own split would have declined with.
+ */
+function readSubjectCompound(selector: string): string | null {
+  const compounds = splitCombinators(selector.trim());
+  if (compounds.length !== 1) return null;
+  const hostContext = hostContextArgument(compounds[0]);
+  if (hostContext !== null) return readSubjectCompound(hostContext);
+  const hostArg = hostArgument(compounds[0]);
+  if (hostArg !== null) return readSubjectCompound(hostArg);
+  const { rest: grouped } = extractMatchesAny(stripNegations(compounds[0]));
+  return stripFunctionalArgs(grouped);
+}
+
 /** Blank quoted string contents so a literal `:root` in an attribute value cannot classify. */
 function blankStrings(s: string): string {
   return s.replace(/(["'])(?:\\.|(?!\1).)*\1?/g, (m) => m[0] + " ".repeat(Math.max(0, m.length - 2)) + m[0]);
@@ -1371,25 +1404,15 @@ export function operatorAttributePalettes(scopes: readonly Scope[]): OperatorAtt
  * The attributes of a selector whose subject is one or more `[name<op>value]`
  * on a bare, `html`, `body` or `:root` subject — at least one with an operator
  * other than `=` — or `null`: the operator twin of {@link attributeThemeSubject},
- * run with the same preprocessing. A `:host(<compound>)` or
- * `:host-context(<compound>)` subject is read through its argument, exactly as
- * {@link classifyOne} reads it. Pure-`=` subjects are that function's.
+ * run with the same preprocessing ({@link readSubjectCompound}). Pure-`=`
+ * subjects are that function's.
  */
 function operatorAttributeSubject(
   selector: string,
 ): { readonly name: string; readonly operator: string }[] | null {
-  const raw = selector.trim();
-  const compounds = splitCombinators(raw);
-  if (compounds.length !== 1) return null;
-  const hostContext = hostContextArgument(compounds[0]);
-  if (hostContext !== null) return operatorAttributeSubject(hostContext);
-  // `:host([data-theme^=dark])` carries the same attribute in the argument,
-  // read through it exactly as the classifier does.
-  const hostArg = hostArgument(compounds[0]);
-  if (hostArg !== null) return operatorAttributeSubject(hostArg);
-  const subject = stripNegations(compounds[0]);
-  const { rest: grouped } = extractMatchesAny(subject);
-  const rest = blankStrings(stripFunctionalArgs(grouped));
+  const subjectRest = readSubjectCompound(selector);
+  if (subjectRest === null) return null;
+  const rest = blankStrings(subjectRest);
   const attributes = rest.match(/\[[^\]]*\]/g) ?? [];
   if (attributes.length === 0) return null;
   const parsed: { name: string; operator: string }[] = [];
@@ -1408,26 +1431,15 @@ function operatorAttributeSubject(
  * candidate, or `null`: one or more `[name=value]` on a bare, `html`, `body`
  * or `:root` subject (pseudo-classes ignored), after the SAME preprocessing
  * {@link classThemeSubject} runs. With several attributes the result is their
- * names joined by {@link COMPOUND_NAME_SEPARATOR}. A `:host(<compound>)` or
- * `:host-context(<compound>)` subject is read through its argument, exactly as
- * {@link classifyOne} reads it. The name check is the
+ * names joined by {@link COMPOUND_NAME_SEPARATOR}. The name check is the
  * caller's: recognised names never reach it as `root`/`other` scopes, since
  * they classify as themes (a compound naming a built-in one is refused here
  * too, so it keeps that reading even if it ever did).
  */
 function attributeThemeSubject(selector: string): string | null {
-  const raw = selector.trim();
-  const compounds = splitCombinators(raw);
-  if (compounds.length !== 1) return null;
-  const hostContext = hostContextArgument(compounds[0]);
-  if (hostContext !== null) return attributeThemeSubject(hostContext);
-  // `:host([data-skin=night])` carries the same attribute in the argument,
-  // read through it exactly as the classifier does.
-  const hostArg = hostArgument(compounds[0]);
-  if (hostArg !== null) return attributeThemeSubject(hostArg);
-  const subject = stripNegations(compounds[0]);
-  const { rest: grouped } = extractMatchesAny(subject);
-  const rest = blankStrings(stripFunctionalArgs(grouped));
+  const subjectRest = readSubjectCompound(selector);
+  if (subjectRest === null) return null;
+  const rest = blankStrings(subjectRest);
   const attributes = rest.match(/\[[^\]]*\]/g) ?? [];
   if (attributes.length === 0) return null;
   const names: string[] = [];
@@ -1455,59 +1467,36 @@ const COMPOUND_NAME_SEPARATOR = "\0";
 /**
  * The single class a selector's subject names as a CLASS THEME candidate, or
  * `null` when the subject is not that shape. Runs the SAME preprocessing
- * {@link classifyOne} runs — combinator split, negation and functional-
- * argument stripping, string blanking — then reads the one-class-on-
- * bare/html/body/:root shape {@link classThemeOf} reads, WITHOUT the name
- * check: the built-in pair and any configured name are both recognised
- * themes, and this function's caller judges the name. A `:host(<compound>)`
- * or `:host-context(<compound>)` subject is read through its argument,
- * exactly as {@link classifyOne} reads it.
+ * {@link classifyOne} runs ({@link readSubjectCompound}) — combinator split,
+ * negation and functional-argument stripping, string blanking — then reads
+ * the one-class-on-bare/html/body/:root shape {@link classThemeOf} reads,
+ * WITHOUT the name check: the built-in pair and any configured name are both
+ * recognised themes, and this function's caller judges the name.
  */
 function classThemeSubject(selector: string): string | null {
-  const raw = selector.trim();
-  const compounds = splitCombinators(raw);
-  if (compounds.length !== 1) return null;
-  // `:host-context(.dark-theme)` names its theme in the argument, and so does
-  // `:host(.dark-theme)` — the argument of `:host()` is the host element's own
-  // compound, read through it exactly as the classifier does.
-  const hostContext = hostContextArgument(compounds[0]);
-  if (hostContext !== null) return classThemeSubject(hostContext);
-  const hostArg = hostArgument(compounds[0]);
-  if (hostArg !== null) return classThemeSubject(hostArg);
-  const subject = stripNegations(compounds[0]);
-  const { rest: grouped } = extractMatchesAny(subject);
-  const rest = stripFunctionalArgs(grouped);
-  const bare = blankStrings(rest).replace(/::?[\w-]+/g, "");
+  const subjectRest = readSubjectCompound(selector);
+  if (subjectRest === null) return null;
+  const bare = blankStrings(subjectRest).replace(/::?[\w-]+/g, "");
   const m = bare.match(/^(?:[hH][tT][mM][lL]|[bB][oO][dD][yY])?\.([\w-]+)$/);
   return m ? (m[1] as string) : null;
 }
 
 /**
  * Whether a selector's subject compound carries TWO OR MORE classes on a
- * bare, `html`, `body` or `:root` subject (a `:host(<compound>)` or
- * `:host-context(<compound>)` argument counting as that subject) — the
- * multi-class twin of {@link classThemeSubject}'s one-class read, run with the
- * SAME preprocessing: combinator split, `:host()` / `:host-context()`
- * unwrapping, negation and functional-argument stripping, string blanking,
- * pseudo-classes and pseudo-elements removed. `:root` strips away with the
- * pseudo-classes, exactly as it does for the one-class reader, so `:root.a.b`
- * and `.a.b` read alike. An attribute token survives the preprocessing, so a
- * compound carrying one (`[data-theme=dark].compact.foo`) is never this
- * subject — a compound carrying an attribute keeps today's reading, whatever
- * the attribute spells.
+ * bare, `html`, `body` or `:root` subject — the multi-class twin of
+ * {@link classThemeSubject}'s one-class read, run with the SAME preprocessing
+ * ({@link readSubjectCompound}): combinator split, negation and functional-
+ * argument stripping, string blanking, pseudo-classes and pseudo-elements
+ * removed. `:root` strips away with the pseudo-classes, exactly as it does
+ * for the one-class reader, so `:root.a.b` and `.a.b` read alike. An
+ * attribute token survives the preprocessing, so a compound carrying one
+ * (`[data-theme=dark].compact.foo`) is never this subject — a compound
+ * carrying an attribute keeps today's reading, whatever the attribute spells.
  */
 function multiClassCompoundSubject(selector: string): boolean {
-  const raw = selector.trim();
-  const compounds = splitCombinators(raw);
-  if (compounds.length !== 1) return false;
-  const hostContext = hostContextArgument(compounds[0]);
-  if (hostContext !== null) return multiClassCompoundSubject(hostContext);
-  const hostArg = hostArgument(compounds[0]);
-  if (hostArg !== null) return multiClassCompoundSubject(hostArg);
-  const subject = stripNegations(compounds[0]);
-  const { rest: grouped } = extractMatchesAny(subject);
-  const rest = stripFunctionalArgs(grouped);
-  const bare = blankStrings(rest).replace(/::?[\w-]+/g, "");
+  const subjectRest = readSubjectCompound(selector);
+  if (subjectRest === null) return false;
+  const bare = blankStrings(subjectRest).replace(/::?[\w-]+/g, "");
   return /^(?:[hH][tT][mM][lL]|[bB][oO][dD][yY])?(?:\.[\w-]+){2,}$/.test(bare);
 }
 
