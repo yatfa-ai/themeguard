@@ -155,6 +155,48 @@ describe("criterion 4 — below the bar, the audit is byte-identical", () => {
   });
 });
 
+describe("criterion 4, again — a :root compound's own names never join the base it is measured against", () => {
+  // `:root.compact.x` classifies `root` (the class reader sees one class), so
+  // its declarations would otherwise join the base set and let it clear the
+  // variant bar against itself: four fresh names would read as "half of an
+  // eight-name base" and refuse a sheet that audits as a dead-token finding.
+  const quietRoot = (compound: string, body: string) => {
+    const { code, stdout, err } = runSheet(
+      `:root {\n  ${BASE}\n}\n${compound} { ${body} }\n.a { color: var(--fg); background: var(--bg); border-color: var(--card); outline-color: var(--muted); }\n`,
+    );
+    expect(code).toBe(EXIT_FINDINGS);
+    expect(err).toEqual([]);
+    expect(stdout).toContain("dead-token (4)");
+    expect(stdout).not.toContain("multi-class");
+  };
+
+  it(":root.compact.x naming four fresh names stays quiet", () => {
+    quietRoot(":root.compact.x", "--x1:#010101; --x2:#020202; --x3:#030303; --x4:#040404");
+  });
+
+  it(":root.compact.x restating one base name beside fresh names stays quiet", () => {
+    quietRoot(":root.compact.x", "--s1:#010101; --s2:#020202; --s3:#030303; --s4:#040404; --bg:#ffffff");
+  });
+
+  it(":root.btn.primary with four fresh names beside the base stays quiet", () => {
+    quietRoot(":root.btn.primary", "--x1:#010101; --x2:#020202; --x3:#030303; --x4:#040404");
+  });
+
+  it("a :root compound with no base palette at all stays quiet", () => {
+    // The compound-free base measure is empty, so the variant bar never fires
+    // — the block audits as today (dead tokens, and the consumer's
+    // unresolved references to the absent base).
+    const { code, stdout, err } = runSheet(
+      `:root.a.b { --x1:#010101; --x2:#020202; --x3:#030303; --x4:#040404 }\n.a { color: var(--fg); background: var(--bg); border-color: var(--card); outline-color: var(--muted); }\n`,
+    );
+    expect(code).toBe(EXIT_FINDINGS);
+    expect(err).toEqual([]);
+    expect(stdout).toContain("dead-token (4)");
+    expect(stdout).toContain("unresolved-reference (4)");
+    expect(stdout).not.toContain("multi-class");
+  });
+});
+
 describe("criterion 5 — the single-class spellings keep their readings", () => {
   it("html.dark and .dark still audit the dark collision (exit 1)", () => {
     for (const selector of ["html.dark", ".dark"]) {

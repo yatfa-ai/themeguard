@@ -1145,12 +1145,15 @@ export function rootStatePaletteSelectors(scopes: readonly Scope[]): string[] {
  * attribute readers take attribute-only subjects). Descendant combinators are
  * not compounds (`html.dark .compact.x` stays a component); blocks inside a
  * colour-scheme media query keep their reading (the resolver lifts
- * conditioned `root` scopes into the scheme theme's own table); and sheets
- * with an empty base never qualify.
+ * conditioned `root` scopes into the scheme theme's own table); the base is
+ * measured with the multi-class compounds left out
+ * ({@link multiClassBaseNames}) — a candidate's own names never count
+ * towards the palette it is measured against; and sheets with an empty base
+ * never qualify.
  */
 export function multiClassPaletteSelectors(scopes: readonly Scope[]): string[] {
   const found: string[] = [];
-  const baseNames = basePaletteNames(scopes);
+  const baseNames = multiClassBaseNames(scopes);
   if (baseNames.size === 0) return found;
   for (const scope of scopes) {
     // `other` scopes (bare/html/body compounds) reach no theme table; an
@@ -1250,6 +1253,27 @@ function basePaletteNames(scopes: readonly Scope[], excludeStateConditioned = fa
 
 /** Fewest base-palette names a bare class must re-declare to read as a palette variant. */
 const PALETTE_VARIANT_MIN_OVERLAP = 3;
+
+/**
+ * The names the BASE palette declares, with every MULTI-class compound scope
+ * (`:root.dark.compact`) left out — the measure
+ * {@link multiClassPaletteSelectors} takes, so a candidate's own names never
+ * count towards the palette it is measured against, the same property
+ * `excludeStateConditioned` gives {@link rootStatePaletteSelectors}. The
+ * default {@link basePaletteNames} cannot skip the compound the way it skips a
+ * class- or attribute-spelled candidate: {@link classThemeSubject} reads one
+ * class, so a `:root`-prefixed compound classifies `root` with no candidate
+ * name to skip it by, and its declarations would join the base — letting a
+ * block restating none of the real base clear the variant bar against its own
+ * names. The DEFAULT measure keeps the compound in, so coverage output never
+ * moves; only this refusal's bar is measured on the compound-free base.
+ */
+function multiClassBaseNames(scopes: readonly Scope[]): Set<string> {
+  const compounds = scopes.filter(
+    (scope) => !splitSelectorList(scope.matchedSelector).some(multiClassCompoundSubject),
+  );
+  return basePaletteNames(compounds);
+}
 
 /**
  * The attribute NAME of the first scope in `scopes` that names an attribute
