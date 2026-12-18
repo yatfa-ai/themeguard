@@ -505,7 +505,9 @@ document nobody wrote. What does cross is what the source *declares*: an `@impor
 CSS-defined semantics, and along it the audit reads one document — see
 [Stylesheets composed with `@import`](#stylesheets-composed-with-import) — and so does a relationship *you* declare
 in the config: a layout that links a token sheet beside every page sheet, with no `@import` between them, says so
-through [`shared`](#sheets-a-layout-loads-together--shared).
+through [`shared`](#sheets-a-layout-loads-together--shared), and a name the page itself establishes in its markup
+or JS — an inline `style="--cols: …"` attribute, a `setProperty('--mx', …)` call — says so through
+[`inline`](#the-pages-own-inline-style-surface--inline).
 
 ## Install
 
@@ -1285,7 +1287,8 @@ config's `exclude` honoured.
   can see; name the page directory under [`consumers`](#consumers-outside-the-stylesheet--consumers), whose
   directory walk reads `.css`, and the pages' `var()` uses credit `dead-token`.
 - **What it does not do.** It reads no HTML and models no cascade or load order between the bundles beyond
-  "shared sheets first, the audited sheet after"; inline `style="--x: …"` setters are invisible; no rule changes.
+  "shared sheets first, the audited sheet after"; inline `style="--x: …"` setters are the
+  [`inline`](#the-pages-own-inline-style-surface--inline) key's question, not this one's; no rule changes.
   An audited file listed in `shared` itself is skipped (an audit with nothing else to read is byte-identical to no
   key), and so is a file the audited sheet already `@import`s — that one is its own content, not context.
 
@@ -1297,6 +1300,58 @@ The report gains a `shared` section after `coverage` (and `consumers`) — each 
 declared names it contributed — and `--json` an additive `shared` key (`{files: [{path, names}], names}`), last in the
 object. Without the key, or when every named file is skipped, neither exists and the report and exit code are
 byte-identical to before.
+
+### The page's own inline style surface — `inline`
+
+A stylesheet can be complete and still lie about the page: a footer that writes
+`<footer style="--cols: <%= columns.size %>">`, a pointer handler that calls
+`t.style.setProperty('--mx', …)`, markup assembled in a JS template literal
+(`style="--c:${x[1]}"`) — each of those *establishes* a declaration name, outside any stylesheet, where no CSS
+read can see it. Audited alone the sheet reports every one of those names `unresolved-reference` ("no scope in
+this stylesheet declares it"), and every finding is false about the site. `inline` names the page's own files:
+
+```json
+{
+  "inline": ["app/views", "app/javascript"]
+}
+```
+
+Each element is a file or a directory, relative to the config's directory (the base `consumers`, `shared` and
+`exclude` use), literal paths only, no globs. A named file is read whatever it is called; a directory is walked
+with the stylesheet discovery's rules (`node_modules`, dot-directories and symlinked directories skipped) over
+`.html .htm .erb .js .mjs`, with the config's `exclude` honoured.
+
+The files are read as TEXT — the `consumers` house style: no HTML parser, no JS parser, no AST. Names are
+credited from exactly two anchors:
+
+- **Style-attribute values.** Every `style="…"` / `style='…'` attribute (an attribute spelling — `data-style`
+  does not match), and every `--name:` head inside the captured value. The colon is the declaration bar: a USE
+  attribute (`style="color:var(--acc2)"`) credits nothing, because `var(--name)` carries no colon. The anchor
+  fires on markup — ERB interpolation included — and on JS template literals that generate markup, because both
+  write the attribute literally.
+- **`setProperty` literals.** The literal `--`-named FIRST argument of a `setProperty(` call. A variable first
+  argument mints nothing, and a `--x` literal anywhere but first-argument position (a `getPropertyValue('--x')`
+  read, a second-argument mention) establishes nothing.
+
+A credited name enters the audited stylesheet's resolution context as a declaration whose value is OPAQUE — the
+state an `env()` value already sits in — so `var()` references to it resolve, and nothing else: it is
+element-conditional and runtime-conditional, so it contributes nothing to collision, scale-collapse,
+family-consistency, unread-colours or coverage value analysis, and being no sheet declaration it is invisible to
+`dead-token`, `duplicate-declaration` and the coverage inventory. Nothing is ever reported sited in the named
+files: they are not audited.
+
+The read is loose at the text level, on purpose: a `--x: …` inside a comment credits (the same bar `consumers`
+holds — its `var(` in a comment counts a use), and pathological markup (quotes inside an interpolation value)
+can only leave a false finding alive, never silence a true one.
+
+Validation is `consumers`' discipline — a non-array, a non-string or blank element, a path that does not exist
+or cannot be read, and a directory whose walk matches no file each exit `2` naming the element
+(`element 1 of "inline": "missing.js" does not exist …`), with no report printed.
+
+The report gains an `inline` section after `coverage`, `consumers` and `shared` — each file read (sorted) with
+the distinct names it credits, and the distinct union over all of them — and `--json` an additive `inline` key
+(`{files: [{path, names}], names}`), last in the object. Without the key neither exists, and the report and
+exit code are byte-identical to before.
 
 ### Keeping build output and vendored CSS out of a directory run — `exclude`
 
@@ -1708,6 +1763,7 @@ facts and passes no judgement, the upper one judges those facts and nothing else
 | `src/config.ts` | `themeguard.config.json` — optional, discovered at or above the stylesheet (nearest ancestor wins; a config beside the stylesheet is the first hop). Parses and validates the `suppress` entries (strictly: an unhonourable config is an error naming the entry, never a silent skip) and the `suppress-rule` policy — an array of rule ids to turn off whole, validated against the same rule-id list the entries' `rule` field names, an unknown id an error naming the element — into the structured declarations `audit()` filters a finished report by. Also validates the shape of the `consumers` and `exclude` keys. |
 | `src/consumers.ts` | `readConsumers` — reads the files the config's `consumers` key names (files, or directories walked like stylesheet discovery) as text and returns the distinct `var(--name` names each uses, which `audit()` counts as uses for `dead-token` only; a missing or unreadable path is a `ConfigError` naming the element. |
 | `src/shared.ts` | `readShared` — resolves the config's `shared` key (files, or directories walked for `*.css` with stylesheet discovery's rules and the config's `exclude`) into the co-loaded sheets `loadStylesheet` splices in as read-only context; a missing or unreadable path, or a directory with no `*.css`, is a `ConfigError` naming the element. |
+| `src/inline.ts` | `readInline` — resolves the config's `inline` key (files, or directories walked for `.html .htm .erb .js .mjs` with stylesheet discovery's rules and the config's `exclude`) into the page's own files whose inline style surfaces establish declaration names, read as TEXT: every `--name:` head inside a `style="…"` attribute value and every literal `--`-named first argument of a `setProperty(` call credits `--name` as a declaration whose value is opaque — references to it resolve, no value analysis reads it; a missing or unreadable path, or a directory whose walk matches no file, is a `ConfigError` naming the element. |
 | `src/rules/` | One module per question. Each docstring carries its judgement heuristics and, more usefully, what it deliberately does **not** report. `rules/coverage.ts` also carries the coverage inventory itself (its population includes `@property` registrations) — the facts rule 4 is measured over, printed by the CLI as an informational section and never an exit code. `rules/finding.ts` carries the shared citation the clauses are built from — `citeSite` for one site and `citeSiteList` for a list, which `positionClause` is now the `Declared at …` frame around, so a sibling clause needing the same file-aware spelling reads it rather than re-deriving it. It also declares `THEMELESS_RULES` — the five rules that report `theme: null` by construction, the stance the unmatched section's dead-theme-scope diagnosis reads rather than inferring from one run's findings. |
 | `src/cli.ts` | The command. I/O and presentation over `audit()` — no rule, no heuristic and no judgement of its own. Two renderers over the same report: the default prose, and `--json`'s NDJSON projection, which serializes the report verbatim for a pipeline caller. |
 

@@ -127,6 +127,22 @@
  * with no `*.css` are errors naming the element. An absent key is
  * byte-identical to the config without it. See {@link readShared}.
  *
+ * ── The page's own inline style surface: `inline` ─────────────────────────
+ * A stylesheet can be complete and still lie: tokens the page establishes in
+ * its own markup and JS — `style="--cols: …"` attributes and
+ * `setProperty('--mx', …)` calls — are declaration names no CSS read can see,
+ * so every reference to them reports `unresolved-reference` falsely.
+ * `"inline": ["app/views", "app/javascript"]` names the page's own files
+ * (files or directories, relative to the config's directory); each is read as
+ * TEXT and every `--name:` head inside a `style="…"` attribute value and every
+ * literal `--`-named first argument of a `setProperty(` call credits `--name`
+ * into the audited stylesheet's resolution context — as a declaration whose
+ * value is opaque, so references to it resolve while no value analysis sees it.
+ * See {@link readInline}. Validation is `consumers`': a non-array, a
+ * non-string or blank element, and (at read time) a missing or unreadable path
+ * or a directory whose walk matches no file are errors naming the element. An
+ * absent key is byte-identical to the config without it.
+ *
  * ── The discovery axis: `exclude` ────────────────────────────────────────
  * A directory run (`themeguard .`) audits every stylesheet under the tree,
  * build output and vendored libraries included. `"exclude": ["dist",
@@ -363,6 +379,22 @@ export interface ConfigDocument {
    */
   readonly shared?: readonly string[];
   /**
+   * The `inline` key — files or directories (relative to this config's
+   * directory, literal paths) naming the page's OWN files whose inline style
+   * surfaces establish declaration names: `style="--x: …"` attributes in
+   * markup (HTML, ERB, JS template literals that generate markup) and literal
+   * `--`-named first arguments of `setProperty(` calls in the page's JS. Each
+   * credited name enters the audited stylesheet's resolution context as a
+   * declaration whose value is opaque — `var()` references to it resolve —
+   * and nothing else: no value analysis sees it, and nothing is ever reported
+   * sited in these files. `undefined` when the key is absent, which keeps
+   * every report byte-identical to before the key existed. Only the SHAPE is
+   * validated here (the parse is pure); the paths are read by
+   * {@link readInline}, which refuses a missing or unreadable one — and a
+   * directory whose walk matches no file — by name.
+   */
+  readonly inline?: readonly string[];
+  /**
    * The `exclude` key — files or directories (relative to this config's
    * directory, resolved like `consumers`) that a DIRECTORY run's discovery
    * prunes: a discovered stylesheet under one is not audited as an entry. It
@@ -471,12 +503,13 @@ export function parseConfigDocument(raw: string, path: string): ConfigDocument {
     "consumers",
     "exclude",
     "shared",
+    "inline",
   ];
   for (const key of Object.keys(parsed)) {
     if (!allowed.includes(key)) {
       throw new ConfigError(
         path,
-        `unknown key "${key}" — expected "suppress", "suppress-rule", "themes", "themeAttributes", "consumers" or "exclude" (or "shared", the co-loaded sheets). A key this package does not know would otherwise do nothing, silently.`,
+        `unknown key "${key}" — expected "suppress", "suppress-rule", "themes", "themeAttributes", "consumers" or "exclude" (or "shared", the co-loaded sheets, or "inline", the page's own inline style surfaces). A key this package does not know would otherwise do nothing, silently.`,
       );
     }
   }
@@ -503,6 +536,9 @@ export function parseConfigDocument(raw: string, path: string): ConfigDocument {
   const shared =
     parsed["shared"] === undefined ? undefined : parseShared(parsed["shared"], path);
 
+  const inline =
+    parsed["inline"] === undefined ? undefined : parseInline(parsed["inline"], path);
+
   return {
     suppress,
     disabledRules,
@@ -511,6 +547,7 @@ export function parseConfigDocument(raw: string, path: string): ConfigDocument {
     ...(consumers !== undefined ? { consumers } : {}),
     ...(exclude !== undefined ? { exclude } : {}),
     ...(shared !== undefined ? { shared } : {}),
+    ...(inline !== undefined ? { inline } : {}),
   };
 }
 
@@ -660,6 +697,28 @@ function parseShared(value: unknown, path: string): readonly string[] {
       throw new ConfigError(
         path,
         `element ${index + 1} of "shared": must be a non-blank path to a stylesheet or a directory of them, relative to this config's directory, got ${JSON.stringify(
+          element ?? null,
+        )}`,
+      );
+    }
+    return element;
+  });
+}
+
+/**
+ * `inline`: `consumers`' validation, for the page's own files whose inline
+ * style surfaces establish declaration names — the array-shape gate and a
+ * non-blank string per element, paths relative to the config's directory.
+ * Whether a path exists, can be read and (for a directory) walks to any file
+ * is decided by {@link readInline}, which the CLI runs before any report
+ * prints and which names the element on a miss.
+ */
+function parseInline(value: unknown, path: string): readonly string[] {
+  return mapArrayKey(value, path, "inline", "file or directory paths", (element, index) => {
+    if (typeof element !== "string" || element.trim() === "") {
+      throw new ConfigError(
+        path,
+        `element ${index + 1} of "inline": must be a non-blank path to a file or directory, relative to this config's directory, got ${JSON.stringify(
           element ?? null,
         )}`,
       );

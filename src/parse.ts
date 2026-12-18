@@ -495,6 +495,15 @@ export interface Stylesheet {
    * was before the key existed.
    */
   readonly shared?: SharedContext;
+  /**
+   * The page's own inline style surfaces the config's `inline` key named, as
+   * {@link loadStylesheet} read them in — absent unless at least one file was
+   * read, so a sheet audited without the key is byte-identical to what it was
+   * before the key existed. A credited name resolves in the resolver's
+   * `var()` walk and in `unresolved-reference`'s "does this name resolve?"
+   * lookup, and nothing else reads it.
+   */
+  readonly inline?: InlineContext;
 }
 
 /**
@@ -510,6 +519,27 @@ export interface SharedContext {
   /** Distinct custom-property names declared across every shared sheet. */
   readonly names: number;
   readonly origins: readonly string[];
+}
+
+/**
+ * What {@link loadStylesheet} read for the `inline` key: the page's own files
+ * whose inline style surfaces establish declaration names, and the distinct
+ * names each — and all together — establish. NAMES ONLY: a credited name
+ * enters the audited sheet's resolution context as a declaration whose value
+ * is opaque (the resolver's `var()` walk reads it and resolves), and it
+ * contributes nothing else — no scope is minted, so it joins no family, no
+ * collision population, no coverage inventory, and `dead-token` never sees it
+ * as a declaration. Nothing is ever reported sited in these files: they are
+ * the page's own surfaces, not audited sheets.
+ */
+export interface InlineContext {
+  readonly files: readonly {
+    readonly path: string;
+    /** The distinct names this file's style attributes and `setProperty` literals establish, sorted. */
+    readonly names: readonly string[];
+  }[];
+  /** Distinct names credited across every inline file, sorted. */
+  readonly names: readonly string[];
 }
 
 /**

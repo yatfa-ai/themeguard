@@ -631,11 +631,28 @@ export function resolveStylesheet(
   // reaches the name from ending `unresolved`. The initial value is
   // SUBSTITUTED, so rules 1 and 3 see the colour the browser would use.
   const registered = registeredInitialValues(sheet.registrations);
+
+  // The page's own inline style surfaces (`inline` key): the credited names
+  // resolve as declarations whose value is OPAQUE — a state the resolver
+  // already reads (an `env()` value classifies `non-color`, joins no collision
+  // group and lists in no unread-colours row). The value is deliberately
+  // never a colour and never a `var()` text: an element-conditional,
+  // runtime-conditional value cannot seed a theme view, so a credited name
+  // answers "does this reference resolve?" and nothing else — no token row
+  // exists for it (the walk's token loop reads declared names only), no
+  // collision group, no theme view. Ordering after the tables and the
+  // registrations is the cascade's own: a sheet that declares the name itself
+  // or registers it wins over the page's runtime credit.
+  const inlineNames = new Set(sheet.inline?.names ?? []);
+  const INLINE_OPAQUE_VALUE = "env(themeguard-inline)";
+
   const lookupOrRegistered = (name: string, theme: string) => {
     const found = lookup(name, theme);
     if (found) return found;
     const reg = registered.get(name);
-    return reg ? { value: reg.value, line: reg.line } : null;
+    if (reg) return { value: reg.value, line: reg.line };
+    if (inlineNames.has(name)) return { value: INLINE_OPAQUE_VALUE, line: 0 };
+    return null;
   };
 
   interface Walk {

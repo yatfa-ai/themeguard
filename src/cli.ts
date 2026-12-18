@@ -357,6 +357,7 @@ import {
 } from "./config.js";
 import { readConsumers, type ConsumerSource } from "./consumers.js";
 import { readShared, type SharedFile } from "./shared.js";
+import { readInline, type InlineSource } from "./inline.js";
 import { DirectiveError } from "./directives.js";
 import {
   discoverCss,
@@ -1161,6 +1162,7 @@ function auditStylesheet(
   let disabledRules: readonly RuleId[] | undefined;
   let consumers: readonly ConsumerSource[] | undefined;
   let sharedFiles: readonly SharedFile[] | undefined;
+  let inlineFiles: readonly InlineSource[] | undefined;
   let configDir: string | null = null;
   let configHome: string | null = null;
   // The whole document, hoisted for the load below: its `themes` ride to the
@@ -1195,6 +1197,13 @@ function auditStylesheet(
       if (document?.shared !== undefined) {
         sharedFiles = readShared(configPath, document.shared);
       }
+      // The `inline` key: the page's own files whose inline style surfaces
+      // establish declaration names. Read here for the same reason: a
+      // missing, unreadable or file-less element is an exit-2 refusal naming
+      // it, before anything prints.
+      if (document?.inline !== undefined) {
+        inlineFiles = readInline(configPath, document.inline);
+      }
     }
   } catch (error) {
     io.err(
@@ -1223,6 +1232,7 @@ function auditStylesheet(
       themeAttributes: configDocument?.themeAttributes,
       configPath: configHome ?? undefined,
       shared: sharedFiles,
+      inline: inlineFiles?.map((f) => ({ path: f.path, names: f.names })),
       warn: (message) => io.err(`themeguard: ${message}`),
     });
   } catch (error) {
@@ -1783,6 +1793,29 @@ export function formatReport(
     }
     lines.push(
       "  read as context only — their declarations resolve this sheet's references, and no finding whose every site lies in them is reported here.",
+    );
+    lines.push("");
+  }
+
+  // The inline section, on the shared section's footing: printed ONLY when the
+  // loader read at least one inline file (an absent key leaves every line of
+  // the report as it always was), counted like the sections around it, and
+  // never an exit code — it is the account of what the page's own files
+  // credited into the resolution context.
+  if (report.inline !== undefined) {
+    const { files, names } = report.inline;
+    lines.push(
+      `inline (${files.length} ${files.length === 1 ? "file" : "files"}, ${names.length} distinct ${names.length === 1 ? "name" : "names"} credited)`,
+    );
+    for (const file of files) {
+      lines.push(
+        `  ${file.path}: credited ${file.names.length} ${file.names.length === 1 ? "name" : "names"}`,
+      );
+    }
+    lines.push(
+      names.length > 0
+        ? "  credited as declaration names only — these files' style=\"…\" attributes and setProperty() calls establish tokens the page owns; a credited name resolves this sheet's references, and nothing in these files is audited."
+        : "  credited as declaration names only — these files' style=\"…\" attributes and setProperty() calls establish tokens the page owns; nothing in them established a name, and nothing in them is audited.",
     );
     lines.push("");
   }

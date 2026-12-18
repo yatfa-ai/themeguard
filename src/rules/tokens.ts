@@ -158,6 +158,18 @@ export class TokenNames {
    */
   readonly registered: ReadonlySet<string>;
 
+  /**
+   * The names the page's own inline style surfaces establish — the config's
+   * `inline` key (`Stylesheet.inline`), each read as TEXT out of `style="…"`
+   * attribute values and literal `setProperty('--x', …)` first arguments.
+   * Deliberately NOT part of {@link declared}: the page establishes the name
+   * outside any stylesheet, so it is no sheet declaration — it joins no
+   * family, no dead-token candidate list, no coverage population. Like
+   * {@link registered} it counts only for the question "does this name
+   * resolve?", which is rule 5's — see {@link resolves}.
+   */
+  readonly inline: ReadonlySet<string>;
+
   private readonly heads = new Map<string, string>();
 
   constructor(resolved: ResolvedStylesheet) {
@@ -175,15 +187,19 @@ export class TokenNames {
     this.aliasLayer = alias;
     this.themeLayer = themeLayer;
     this.registered = new Set(registeredInitialValues(resolved.stylesheet.registrations).keys());
+    this.inline = new Set(resolved.stylesheet.inline?.names ?? []);
   }
 
   /**
-   * True when a `var()` naming `name` can resolve: a scope declares it, or an
-   * `@property` registration gives it an initial value. A `syntax: '*'`
-   * registration with no initial value is guaranteed-invalid and does not count.
+   * True when a `var()` naming `name` can resolve: a scope declares it, an
+   * `@property` registration gives it an initial value, or the page's own
+   * inline style surfaces establish it (the `inline` key — a name the page
+   * owns, whose value is element- and runtime-conditional, credited as a
+   * declaration NAME only). A `syntax: '*'` registration with no initial value
+   * is guaranteed-invalid and does not count.
    */
   resolves(name: string): boolean {
-    return this.declared.has(name) || this.registered.has(name);
+    return this.declared.has(name) || this.registered.has(name) || this.inline.has(name);
   }
 
   /** True for a name in the `@theme inline` alias namespace. */

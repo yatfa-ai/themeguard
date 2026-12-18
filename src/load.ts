@@ -161,6 +161,7 @@ import {
   type PaletteCondition,
   type Scope,
   type SharedContext,
+  type InlineContext,
   type Stylesheet,
   type Reference,
   type Registration,
@@ -205,6 +206,17 @@ export interface LoadOptions {
    * Absent or empty is the byte-identical behaviour the loader has always had.
    */
   readonly shared?: readonly { readonly file: string; readonly label: string }[];
+  /**
+   * The page's own inline style surfaces the config's `inline` key named (see
+   * `readInline`): files whose `style="--x: …"` attributes and
+   * `setProperty('--x', …)` literals establish declaration names. Carried onto
+   * the entry sheet as read-only CONTEXT ({@link Stylesheet.inline}): each
+   * credited name enters the resolver as a declaration whose value is opaque,
+   * so `var()` references to it resolve, and nothing else reads it — the files
+   * themselves are never parsed, never spliced, and never audited. Absent or
+   * empty is the byte-identical behaviour the loader has always had.
+   */
+  readonly inline?: readonly { readonly path: string; readonly names: readonly string[] }[];
   /**
    * Receives a one-line notice for a recoverable oddity in the input — today,
    * a `<style>` block of a host file skipped because it is not CSS. Absent: dropped.
@@ -617,6 +629,23 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
       }
     }
 
+    // The `inline` surfaces, entry frame only: the page's own files whose
+    // inline style establishes declaration names. Already read (as text) and
+    // name-extracted by the CLI's `readInline`; the loader only aggregates the
+    // distinct names and carries the context on the sheet, for the resolver's
+    // walk and rule 5's lookup to read. The files are never parsed as CSS and
+    // never splice scopes: a credited name is a NAME, never a declaration.
+    let inlineContext: InlineContext | undefined;
+    if (filePath === entryAbsolute && (options?.inline?.length ?? 0) > 0) {
+      const allNames = new Set<string>();
+      for (const file of options?.inline ?? []) {
+        for (const name of file.names) allNames.add(name);
+      }
+      // Sorted like the report spells them, whatever order the caller carried.
+      const files = [...(options?.inline ?? [])].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      inlineContext = { files, names: [...allNames].sort() };
+    }
+
     scopes.push(...sheet.scopes);
     references.push(...sheet.references);
     registrations.push(...(sheet.registrations ?? []));
@@ -646,6 +675,7 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
       ...(registrations.length > 0 ? { registrations } : {}),
       ...(themes.length > 0 ? { themes } : {}),
       ...(sharedContext !== undefined ? { shared: sharedContext } : {}),
+      ...(inlineContext !== undefined ? { inline: inlineContext } : {}),
     };
   };
 
