@@ -87,7 +87,7 @@
 
 import type { ConsumerSource } from "./consumers.js";
 import { rgbWrappedNames } from "./rgb-wrapper.js";
-import { parseTokenColor, parseRgbTriple, isTranslucent, toCss, colorMixParts, lightDarkParts, type Color } from "./color.js";
+import { parseColor, parseTokenColor, parseRgbTriple, isTranslucent, toCss, colorMixParts, lightDarkParts, relativeColorParts, evaluateRelativeColor, type Color } from "./color.js";
 import {
   parseStylesheet,
   registeredInitialValues,
@@ -740,6 +740,28 @@ export function resolveStylesheet(
           const kind = classifyValue(substituted);
           if (kind === "color") {
             return { resolvedValue: substituted, kind, chain, missingReference: null };
+          }
+        }
+        // A whole-value relative colour — `oklch(from var(--brand) calc(l - 0.1)
+        // c h)`, `rgb(from var(--brand) r g b / 0.4)` — in rgb/hsl/oklab/oklch
+        // is the fourth compound shape that EVALUATES: the origin is resolved
+        // in THIS theme's view through the same per-operand walk `color-mix()`
+        // uses (a copy per walk: a diamond, not a loop), converted into the
+        // function's own space, and the channel slots are computed from it. The
+        // evaluated absolute literal becomes the resolved value;
+        // `declaredValue` stays as written. An origin that is not a colour here
+        // (unresolved, a loop, `currentColor`, a system colour, an unreadable
+        // `light-dark()`), or a slot the evaluator declines, leaves the token
+        // as written — unread, listed as `relative-color` exactly as before.
+        const relative = relativeColorParts(value);
+        if (relative !== null) {
+          const r = walkValue([...chain], new Set(seen), relative.origin, theme);
+          // `parseColor`, not `parseTokenColor`: a bare HSL channel triple is
+          // not a CSS origin colour.
+          const origin = r.kind === "color" && r.resolvedValue !== null ? parseColor(r.resolvedValue) : null;
+          const evaluated = origin === null ? null : evaluateRelativeColor(relative, origin);
+          if (evaluated !== null && classifyValue(evaluated) === "color") {
+            return { resolvedValue: evaluated, kind: "color", chain, missingReference: null };
           }
         }
         // A whole-value rgb()/hsl()/hwb()/lab()/lch()/oklab()/oklch() call whose

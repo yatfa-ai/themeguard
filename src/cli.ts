@@ -1767,7 +1767,7 @@ export function formatReport(
     lines.push("  nothing left out — every colour-valued token was read by the colour rules.");
   } else {
     lines.push(
-      "  tokens whose value is colour syntax themeguard does not evaluate (a light-dark() whose chosen arm does not resolve to a colour, color-mix() outside srgb / srgb-linear / oklab or with an operand it cannot read, relative colour, an rgb()/hsl()/hwb()/lab()/lch()/oklab()/oklch() call with a var() or calc() argument, color() outside srgb, currentColor, system colours) — left out of collision, scale-collapse and contrast, not judged either way.",
+      "  tokens whose value is colour syntax themeguard does not evaluate (a light-dark() whose chosen arm does not resolve to a colour, color-mix() outside srgb / srgb-linear / oklab or with an operand it cannot read, relative colour (an hwb()/lab()/lch()/color() `from` form, or an rgb()/hsl()/oklab()/oklch() one whose origin is not a colour in the view or whose channel slot is a var(), none or another function), an rgb()/hsl()/hwb()/lab()/lch()/oklab()/oklch() call with a var() or calc() argument, color() outside srgb, currentColor, system colours) — left out of collision, scale-collapse and contrast, not judged either way.",
     );
     for (const theme of new Set(report.unreadColors.map((row) => row.theme))) {
       const rows = report.unreadColors.filter((row) => row.theme === theme);

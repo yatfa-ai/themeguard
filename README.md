@@ -459,11 +459,26 @@ reads as `hsl(220 50% 50%)`). The token then enters collision, scale-collapse an
 its literal twin does; `declaredValue` stays as written. Only a whole-value call is evaluated — a
 shadow or border shorthand containing `rgb(var(--x))` is untouched.
 
+A whole-value **relative colour** in `rgb()` / `rgba()` / `hsl()` / `hsla()` / `oklab()` / `oklch()` —
+`--hover: oklch(from var(--brand) calc(l - 0.1) c h)`, `--ring: rgb(from var(--brand) r g b / 0.4)` — is
+evaluated per theme view too. The origin (a literal colour or a `var()` chain) is resolved in THAT view,
+converted into the function's own space to bind the channel keywords (`r g b`, `h s l` with `s` and `l` as
+0–100 numbers, `l a b`, `l c h`, plus `alpha`), and each of the three channel slots and the optional alpha
+slot — a bare keyword, a number or percentage, or a `calc()` over keywords, numbers and percentages with
+`+ - * /` and parentheses — is computed; an omitted alpha is the origin's own. Every keyword of the
+function's own space is valid in every slot (`oklch(from #fff h c l)` is evaluated as written), and an
+achromatic origin's hue keyword is 0. The token then enters collision, scale-collapse and contrast as its
+literal twin does; `declaredValue` stays as written. An origin that is not a colour in the view, a `var()`,
+`none`, another function or a keyword of another space in a slot, an unspaced `+`/`-` in `calc()` or a
+division by zero leaves the token unread, named `relative-color`; so do `hwb()`, `lab()`, `lch()` and
+`color()` relative forms, which are not evaluated. The origin is the sRGB colour themeguard placed it at,
+so an out-of-gamut origin is already clipped.
+
 The boundary: values that are not a fixed colour themeguard can place in sRGB are not colours to it —
 a `color-mix()` in a polar (`hsl`/`hwb`/`lch`/`oklch`), `xyz*` or `lab` space, with a hue
 interpolation method, or with an operand it cannot read (`currentColor`, a system colour, `light-dark()`,
 a `calc()`, or a `var()` that is unresolved, loops, or is not a colour), a `light-dark()` whose chosen arm
-does not resolve to a colour, relative colour syntax (`oklch(from var(--x) l c h)`), an `rgb()` / `hsl()` / `hwb()` / `lab()` / `lch()` /
+does not resolve to a colour, relative colour syntax that is not evaluated (a `hwb()` / `lab()` / `lch()` / `color()` `from` form, or an `rgb()` / `hsl()` / `oklab()` / `oklch()` `from` form whose origin is not a colour in the view or whose channel slot holds a `var()`, `none`, another function or a keyword of another space), an `rgb()` / `hsl()` / `hwb()` / `lab()` / `lch()` /
 `oklab()` / `oklch()` call with a `var()` or `calc()` argument that is not evaluated in the view
 (`calc(var(--h) + 10)`, a `var()` that is undeclared without a fallback, loops or resolves to a
 non-numeric word such as `red`, a `var()` nested inside another function's argument — named
@@ -476,7 +491,7 @@ such a value is classified `non-color` and is left out of the colour rules — b
 report's counted **`unread-colors`** section names every such token (`--bg (light-dark) in theme
 "root", declared at line 2`), with a per-theme headline of how many tokens that is of the theme's
 total, and prints a "nothing left out" line at zero. It lists only a value that *is* the unread syntax
-(one `light-dark()` / declined `color-mix()` / relative-colour / colour-function with a `var()` or `calc()` argument not evaluated in the view / non-sRGB `color()` call, or `currentColor` / a
+(one `light-dark()` / declined `color-mix()` / relative-colour that is not evaluated / colour-function with a `var()` or `calc()` argument not evaluated in the view / non-sRGB `color()` call, or `currentColor` / a
 system-colour keyword / a bare three-number `channel-triple`, on its own) — never a length, a font stack or a shadow — and it is facts, not
 findings: it never moves the exit code. In `--json` it is `unreadColors` — `{theme, token, syntax,
 line, declaration}` rows (plus `importOrigin` for a declaration spliced in over `@import`), always

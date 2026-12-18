@@ -8,8 +8,10 @@
  * stylesheet also writes colours in syntax the parser documents it does not
  * evaluate — a `light-dark()` whose chosen arm does not resolve to a colour,
  * `color-mix()` (in a space other than `srgb` / `srgb-linear` / `oklab`, or with an
- * operand the parser cannot read), relative colour syntax
- * (`oklch(from var(--x) l c h)`), an rgb/hsl/hwb/lab/lch/oklab/oklch call with
+ * operand the parser cannot read), relative colour syntax the resolver does not
+ * evaluate (`hwb`/`lab`/`lch`/`color()` `from` forms, or an rgb/hsl/oklab/oklch
+ * one whose origin is not a colour in the view or whose slot is not a keyword,
+ * number, percentage or `calc()` of those: `lab(from var(--x) l a b)`), an rgb/hsl/hwb/lab/lch/oklab/oklch call with
  * a `var()` or `calc()` argument (`hsl(var(--h) 0% 13.3%)`), `color()` in a
  * space other than `srgb`, `currentColor`, the system-colour keywords and a bare
  * `R G B` channel triple no `rgb()`/`rgba()` wrapper evidence reads

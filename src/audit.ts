@@ -207,7 +207,9 @@ export interface AuditReport {
   /**
    * The `non-color` tokens, per theme, whose value is colour-valued syntax the
    * colour rules do not read (`color-mix()` the colour parser declines, a
-   * `light-dark()` whose chosen arm does not resolve to a colour, relative colour,
+   * `light-dark()` whose chosen arm does not resolve to a colour, relative colour
+   * that is not evaluated (hwb/lab/lch/`color()`, an unresolved origin, a
+   * `var()` / `none` / non-calc function in a channel slot),
    * `color()` in a non-sRGB space, `currentColor`, system colours) — the
    * omission made visible. A whole-value `light-dark()` whose chosen arm
    * resolves is evaluated per theme by the resolver and drops out, the way a
