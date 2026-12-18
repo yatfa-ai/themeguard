@@ -54,6 +54,7 @@ export {
   type AuditReport,
   type ConsumersReport,
   type SharedReport,
+  type InlineReport,
   type AuditOptions,
   type CrossFileAim,
   type ThemelessAim,
@@ -70,6 +71,7 @@ export {
 export type { SuppressionEntry, ConfigDocument } from "./config.js";
 export { readConsumers, consumerNames, type ConsumerSource } from "./consumers.js";
 export { readShared, type SharedFile } from "./shared.js";
+export { readInline, inlineStyleNames, type InlineSource } from "./inline.js";
 export { rgbWrappedNames, wrapperUses } from "./rgb-wrapper.js";
 
 export {
@@ -161,6 +163,7 @@ export {
   type ScopeKind,
   type Stylesheet,
   type SharedContext,
+  type InlineContext,
   type StylesheetImport,
   type UnresolvedImport,
 } from "./parse.js";

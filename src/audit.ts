@@ -240,6 +240,27 @@ export interface AuditReport {
    * preserves.
    */
   readonly shared?: SharedReport;
+  /**
+   * The page's own inline style surfaces the config's `inline` key contributed:
+   * each file read (sorted) and the distinct names its `style="…"` attributes
+   * and `setProperty` literals establish, plus the distinct union over every
+   * file. ABSENT (not empty) unless the loader read at least one inline file —
+   * a config without the key is byte-identical to before the key existed.
+   * Appended after `shared`, so no existing key moves in the insertion order
+   * `--json` preserves.
+   */
+  readonly inline?: InlineReport;
+}
+
+/** The `inline` leg of an {@link AuditReport}. */
+export interface InlineReport {
+  readonly files: readonly {
+    readonly path: string;
+    /** The distinct names this file's style attributes and `setProperty` literals establish, sorted. */
+    readonly names: readonly string[];
+  }[];
+  /** Distinct names credited across every inline file, sorted. */
+  readonly names: readonly string[];
 }
 
 /** The `shared` leg of an {@link AuditReport}. */
@@ -1497,6 +1518,17 @@ export function audit(
           shared: {
             files: resolved.stylesheet.shared.files.map((f) => ({ path: f.path, names: f.names })),
             names: resolved.stylesheet.shared.names,
+          },
+        }
+      : {}),
+    ...(resolved.stylesheet.inline !== undefined
+      ? {
+          inline: {
+            files: resolved.stylesheet.inline.files.map((f) => ({
+              path: f.path,
+              names: f.names,
+            })),
+            names: resolved.stylesheet.inline.names,
           },
         }
       : {}),
