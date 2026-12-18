@@ -224,7 +224,7 @@ describe("unread-colors branch pins", () => {
 
   it("lists a var()-argument colour function end to end, exit 0, with the JSON row shape", () => {
     const path = sheet(
-      ":root{--h:0;--bg:#fff;--card:#eee}\n[data-theme=\"dark\"]{--bg:#222222;--card:hsl(var(--h) 0% 13.3%)}\n.x{background:var(--bg);color:var(--card)}",
+      ":root{--h:0;--bg:#fff;--card:#eee}\n[data-theme=\"dark\"]{--h:red;--bg:#222222;--card:hsl(var(--h) 0% 13.3%)}\n.x{background:var(--bg);color:var(--card)}",
     );
     const text = run(path);
     expect(text.stdout).toContain("unread-colors (1)");
