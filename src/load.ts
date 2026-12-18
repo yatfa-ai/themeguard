@@ -126,6 +126,21 @@
  * and line — config's never-silently-ignored discipline, one edge wider —
  * instead of wearing an `unresolved-import` finding's clothes.
  *
+ * ── Co-loaded sheets: the `shared` option ──────────────────────────────────
+ * The one cross-file relationship this module reads that the source does not
+ * state is the one the CONFIG states: `shared` names sheets a layout links
+ * beside the entry with no `@import` between them. They splice through the
+ * same path an import does — origin-stamped, before the entry's own
+ * statements — but as READ-ONLY CONTEXT: scopes and `@property` registrations
+ * only. Their `var()` uses are not carried (the entry's `dead-token` is the
+ * `consumers` key's question), neither are their directives or failed edges,
+ * and the files they were read from (plus whatever they import) are recorded
+ * on `Stylesheet.shared.origins`, which the audit uses to drop every finding
+ * whose sites all lie there — splicing as if `@import`ed would print the
+ * shared sheets' own findings in every page's report. A file BOTH `@import`ed
+ * by the entry and listed is the entry's own content, read through the edge,
+ * and is not context.
+ *
  * An unreadable ENTRY file throws — that is the caller's error to render (the
  * CLI already turns it into exit 2 with the path named), and swallowing it
  * here would audit nothing and call it a pass.
@@ -145,6 +160,7 @@ import {
   type OperatorAttributePalette,
   type PaletteCondition,
   type Scope,
+  type SharedContext,
   type Stylesheet,
   type Reference,
   type Registration,
@@ -177,6 +193,18 @@ export interface LoadOptions {
   readonly themeAttributes?: readonly string[];
   /** The governing config's path, cited by the unrecognised-theme refusal. */
   readonly configPath?: string;
+  /**
+   * The co-loaded sheets the config's `shared` key named (see `readShared`):
+   * spliced in as read-only CONTEXT before the entry's own statements — their
+   * scopes, `@property` registrations and declarations reach the resolver, so a
+   * `var()` in the entry resolves through them, per theme view — while their
+   * `var()` uses, directives and failed imports are NOT carried: the shared
+   * sheets are the context of the audit, never part of its subject. A file
+   * that is the entry itself, or that the entry's own `@import` closure
+   * already loaded, is skipped (it is the entry's own content, not context).
+   * Absent or empty is the byte-identical behaviour the loader has always had.
+   */
+  readonly shared?: readonly { readonly file: string; readonly label: string }[];
   /**
    * Receives a one-line notice for a recoverable oddity in the input — today,
    * a `<style>` block of a host file skipped because it is not CSS. Absent: dropped.
@@ -396,9 +424,13 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
   // name one file, and the guard must not splice it twice — and a cycle must
   // terminate on the FILE, whatever route the statements take to reach it.
   const visited = new Set<string>([entryAbsolute]);
+  // While the shared sheets load, every file the recursion reads is recorded
+  // here by its entry-relative origin; null otherwise.
+  let sharedOrigins: Set<string> | null = null;
 
   const load = (filePath: string, ambient: PaletteCondition | null = null): Stylesheet => {
     let text = readFileSync(filePath, "utf8");
+    if (sharedOrigins !== null) sharedOrigins.add(relative(entryDir, filePath));
     if (isHostFile(filePath)) {
       // A markup host: audit only its CSS `<style>` bodies, in place, so the
       // citations keep the file's own lines and columns.
@@ -525,6 +557,66 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
       childThemes.push(...(child.themes ?? []));
     }
 
+    // The `shared` sheets, entry frame only: read AFTER the entry's own
+    // imports (so a file the entry `@import`s is the entry's content and stays
+    // out of the context) and spliced BEFORE them in array order — the
+    // cascade's prefix shape, co-loaded sheets first, the entry's closure and
+    // then its own statements after.
+    let sharedContext: SharedContext | undefined;
+    if (filePath === entryAbsolute && (options?.shared?.length ?? 0) > 0) {
+      const sharedScopes: Scope[] = [];
+      const sharedRegistrations: Registration[] = [];
+      const files: { path: string; names: number }[] = [];
+      const allNames = new Set<string>();
+      const origins = new Set<string>();
+      for (const entry of options?.shared ?? []) {
+        const target = resolve(entry.file);
+        if (visited.has(target)) continue; // the entry itself, or already in its closure
+        visited.add(target);
+        sharedOrigins = new Set<string>();
+        let child: Stylesheet;
+        try {
+          child = load(target);
+        } catch (err) {
+          if (
+            err instanceof DirectiveError ||
+            err instanceof StyleBlockError ||
+            err instanceof ConfigError
+          ) {
+            throw err;
+          }
+          throw new ConfigError(
+            options?.configPath ?? join(entryDir, CONFIG_FILENAME),
+            `shared sheet ${entry.label} could not be read — ${err instanceof Error ? err.message : String(err)}`,
+          );
+        } finally {
+          for (const o of sharedOrigins) origins.add(o);
+          sharedOrigins = null;
+        }
+        const origin = relative(entryDir, target);
+        const names = new Set<string>();
+        for (const scope of child.scopes) {
+          for (const d of scope.declarations) {
+            names.add(d.name);
+            allNames.add(d.name);
+          }
+        }
+        sharedScopes.push(...stampOrigin(child.scopes, origin));
+        sharedRegistrations.push(...stampOrigin(child.registrations, origin));
+        childThemes.push(...(child.themes ?? []));
+        files.push({ path: entry.label, names: names.size });
+      }
+      scopes.unshift(...sharedScopes);
+      registrations.unshift(...sharedRegistrations);
+      if (files.length > 0) {
+        sharedContext = {
+          files: files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+          names: allNames.size,
+          origins: [...origins].sort(),
+        };
+      }
+    }
+
     scopes.push(...sheet.scopes);
     references.push(...sheet.references);
     registrations.push(...(sheet.registrations ?? []));
@@ -553,6 +645,7 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
       directives,
       ...(registrations.length > 0 ? { registrations } : {}),
       ...(themes.length > 0 ? { themes } : {}),
+      ...(sharedContext !== undefined ? { shared: sharedContext } : {}),
     };
   };
 

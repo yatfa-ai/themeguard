@@ -230,6 +230,27 @@ export interface AuditReport {
    * moves in the insertion order `--json` preserves.
    */
   readonly consumers?: ConsumersReport;
+  /**
+   * The co-loaded sheets the config's `shared` key contributed as read-only
+   * context: each sheet read (sorted) and how many distinct custom-property
+   * names it declares. ABSENT (not empty) unless the loader read at least one
+   * shared sheet — a config without the key, or one naming only the audited
+   * file itself, is byte-identical to before the key existed. Appended after
+   * `consumers`, so no existing key moves in the insertion order `--json`
+   * preserves.
+   */
+  readonly shared?: SharedReport;
+}
+
+/** The `shared` leg of an {@link AuditReport}. */
+export interface SharedReport {
+  readonly files: readonly {
+    readonly path: string;
+    /** Distinct custom-property names the sheet (and what it imports) declares. */
+    readonly names: number;
+  }[];
+  /** Distinct names declared across every shared sheet. */
+  readonly names: number;
 }
 
 /** The `consumers` leg of an {@link AuditReport}. */
@@ -1225,6 +1246,11 @@ export function audit(
   // Built once and shared: the naming structure is the same question for all
   // the rules, and deriving it twice invites them to disagree about it.
   const names = new TokenNames(resolved);
+  // The files whose content the loader spliced in as `shared` context. A
+  // finding whose every site lies in them is about the context, not the
+  // audited sheet, and is dropped below (not suppressed — nothing was judged).
+  const sharedOrigins = new Set<string>(resolved.stylesheet.shared?.origins ?? []);
+  const shareKnownOrigins = closureOrigins(resolved);
 
   const collisions = collisionRule(resolved, names);
   const consumerNames = new Set<string>(
@@ -1366,6 +1392,17 @@ export function audit(
     ...unresolvedImports,
     ...themePartials,
   ])) {
+    // Shared context is never the subject: a finding all of whose sites sit in
+    // a co-loaded sheet is that sheet's own (its own audit reports it), so it
+    // is not reported here — before the policy and the entry match, so it is
+    // neither counted, nor set aside, nor able to matter to an entry. A finding
+    // with no sites, or one site in the audited stylesheet, is kept whole.
+    if (sharedOrigins.size > 0) {
+      const at = findingSiteCoordinates(finding, shareKnownOrigins);
+      if (at.length > 0 && at.every((site) => site.origin !== undefined && sharedOrigins.has(site.origin))) {
+        continue;
+      }
+    }
     if (disabled.has(finding.rule)) {
       suppressedDisabled.push({
         finding,
@@ -1452,6 +1489,14 @@ export function audit(
             names: consumerNames.size,
             credited: creditedNames.size,
             creditedTokens: [...creditedNames].sort(),
+          },
+        }
+      : {}),
+    ...(resolved.stylesheet.shared !== undefined
+      ? {
+          shared: {
+            files: resolved.stylesheet.shared.files.map((f) => ({ path: f.path, names: f.names })),
+            names: resolved.stylesheet.shared.names,
           },
         }
       : {}),

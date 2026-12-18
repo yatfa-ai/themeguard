@@ -19,7 +19,9 @@
  * Each element is a file or a directory, relative to the config's directory
  * (the base `suppress[].file` uses). A directory is walked with the stylesheet
  * discovery's rules — `node_modules` and dot-directories skipped, symlinked
- * directories not followed — over the extensions in {@link CONSUMER_EXTENSIONS}.
+ * directories not followed — over the extensions in {@link CONSUMER_EXTENSIONS}
+ * (`.css` among them, so a directory of page sheets credits the tokens they
+ * `var()` without naming each file).
  * A path that does not exist or cannot be read is a {@link ConfigError}
  * naming the element, never a silent skip: a consumer the tool could not read
  * is a user who believes tokens were credited when they were not.
@@ -44,6 +46,7 @@ export const CONSUMER_EXTENSIONS: readonly string[] = [
   ".svelte",
   ".astro",
   ".json",
+  ".css",
 ];
 
 /** One consumer file, as read: its config-relative path and the `--names` it uses. */

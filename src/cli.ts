@@ -356,6 +356,7 @@ import {
   type SuppressionEntry,
 } from "./config.js";
 import { readConsumers, type ConsumerSource } from "./consumers.js";
+import { readShared, type SharedFile } from "./shared.js";
 import { DirectiveError } from "./directives.js";
 import {
   discoverCss,
@@ -1159,6 +1160,7 @@ function auditStylesheet(
   let suppressions;
   let disabledRules: readonly RuleId[] | undefined;
   let consumers: readonly ConsumerSource[] | undefined;
+  let sharedFiles: readonly SharedFile[] | undefined;
   let configDir: string | null = null;
   let configHome: string | null = null;
   // The whole document, hoisted for the load below: its `themes` ride to the
@@ -1185,6 +1187,13 @@ function auditStylesheet(
       // single line of the report prints.
       if (document?.consumers !== undefined) {
         consumers = readConsumers(configPath, document.consumers);
+      }
+      // The `shared` key: sheets co-loaded with this one by the layout,
+      // spliced in as read-only context by the loader. Read here for the same
+      // reason as `consumers`: a missing, unreadable or CSS-less element is an
+      // exit-2 refusal naming it, before anything prints.
+      if (document?.shared !== undefined) {
+        sharedFiles = readShared(configPath, document.shared);
       }
     }
   } catch (error) {
@@ -1213,6 +1222,7 @@ function auditStylesheet(
       themes: configDocument?.themes,
       themeAttributes: configDocument?.themeAttributes,
       configPath: configHome ?? undefined,
+      shared: sharedFiles,
       warn: (message) => io.err(`themeguard: ${message}`),
     });
   } catch (error) {
@@ -1754,6 +1764,26 @@ export function formatReport(
             : `credited ${creditedTokens.join(", ")}.`),
       );
     }
+    lines.push("");
+  }
+
+  // The shared section, on the consumers section's footing: printed ONLY when
+  // the loader read at least one co-loaded sheet (an absent key — or one naming
+  // only this very file — leaves every line of the report as it always was),
+  // counted like the sections around it, and never an exit code.
+  if (report.shared !== undefined) {
+    const { files, names } = report.shared;
+    lines.push(
+      `shared (${files.length} ${files.length === 1 ? "sheet" : "sheets"}, ${names} distinct ${names === 1 ? "name" : "names"} declared)`,
+    );
+    for (const file of files) {
+      lines.push(
+        `  ${file.path}: contributed ${file.names} declared ${file.names === 1 ? "name" : "names"}`,
+      );
+    }
+    lines.push(
+      "  read as context only — their declarations resolve this sheet's references, and no finding whose every site lies in them is reported here.",
+    );
     lines.push("");
   }
 
