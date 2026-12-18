@@ -33,11 +33,13 @@
  * pinned in `tests/compound-cycle.test.ts`.
  *
  * ── Whole-value function evaluation, per theme ──────────────────────────────
- * Two compound shapes do more than carry a loop edge — they are EVALUATED, per
+ * Three compound shapes do more than carry a loop edge — they are EVALUATED, per
  * theme view, into the colour that view paints: `color-mix()` (operands
- * substituted, srgb / srgb-linear / oklab only) and `light-dark(A, B)` (ONE arm per
+ * substituted, srgb / srgb-linear / oklab only), `light-dark(A, B)` (ONE arm per
  * view — a dark view paints B, every other view paints A — the arm resolved
- * through the same operand walk). The substituted text becomes `resolvedValue`
+ * through the same operand walk) and a whole-value rgb()/hsl()/hwb()/lab()/lch()/
+ * oklab()/oklch() call whose arguments are `var()` references (each substituted
+ * with its channel text in this view; `calc()` and nested forms stay unread). The substituted text becomes `resolvedValue`
  * while `declaredValue` stays as written; an arm or operand the evaluator
  * cannot read leaves the token as written, unread, exactly as before. A base
  * palette written in `light-dark()` with NO declared dark theme gains the
@@ -740,6 +742,22 @@ export function resolveStylesheet(
             return { resolvedValue: substituted, kind, chain, missingReference: null };
           }
         }
+        // A whole-value rgb()/hsl()/hwb()/lab()/lch()/oklab()/oklch() call whose
+        // arguments are `var()` references is the third compound shape that
+        // EVALUATES: each argument is resolved in THIS theme's view and its
+        // text substituted, so `hsl(var(--h) 60% 50%)` reads as the literal
+        // `hsl(120 60% 50%)` the dark view paints. An argument that does not
+        // resolve to numeric channel text leaves the token as written.
+        const channels = substituteFunctionalColor(value, (operand) => {
+          // A copy per operand, as for `color-mix()`: a diamond, not a loop.
+          const r = walkValue([...chain], new Set(seen), operand, theme);
+          return r.resolvedValue !== null && CHANNEL_TEXT.test(r.resolvedValue.trim())
+            ? r.resolvedValue.trim()
+            : null;
+        });
+        if (channels !== null && channels !== value && classifyValue(channels) === "color") {
+          return { resolvedValue: channels, kind: "color", chain, missingReference: null };
+        }
         return { resolvedValue: value, kind: classifyValue(value), chain, missingReference: null };
       }
       const referenced = m[1];
@@ -1124,6 +1142,87 @@ function substituteColorMix(
   }
   // Untouched when nothing was substituted, so a literal mix keeps its bytes.
   return changed ? `color-mix(in ${parts.space}, ${rebuilt[0]}, ${rebuilt[1]})` : value;
+}
+
+/** The colour functions whose `var()` arguments are evaluated per theme view. */
+const FUNCTIONAL_COLORS = new Set([
+  "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch",
+]);
+
+const CHANNEL_NUMBER = String.raw`[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:%|deg|grad|rad|turn)?`;
+const CHANNEL_ITEM = String.raw`(?:${CHANNEL_NUMBER}|none)`;
+/**
+ * The text a `var()` argument may resolve to for the call to be rebuilt: one or
+ * more numbers, percentages, angles or `none`, separated by whitespace, commas
+ * or a `/` — a single channel (`120`) or a bare triple (`222 47% 11%`). Anything
+ * else (`red`, `calc(...)`, a colour) declines.
+ */
+const CHANNEL_TEXT = new RegExp(
+  String.raw`^${CHANNEL_ITEM}(?:(?:\s*[,/]\s*|\s+)${CHANNEL_ITEM})*$`,
+  "i",
+);
+
+/**
+ * Replace every top-level `var()` argument of a whole-value `rgb()` / `hsl()` /
+ * `hwb()` / `lab()` / `lch()` / `oklab()` / `oklch()` call with the text
+ * `resolveOperand` returns for it, keeping the original separators.
+ *
+ * Returns the value unchanged when it is not such a call, is a relative-colour
+ * (`from`) form, or holds no top-level `var()` argument; and `null` when an
+ * argument could not be evaluated: a `var()` that does not resolve to channel
+ * text, or a `var()` nested inside another argument (`calc(var(--h) + 10)`).
+ */
+function substituteFunctionalColor(
+  value: string,
+  resolveOperand: (operand: string) => string | null,
+): string | null {
+  const v = value.trim();
+  const open = v.match(/^([a-zA-Z]+)\(/);
+  if (open === null || !FUNCTIONAL_COLORS.has(open[1]!.toLowerCase()) || !v.endsWith(")")) {
+    return value;
+  }
+  const bodyStart = open[0].length;
+  const body = v.slice(bodyStart, -1);
+  // The call's own closing paren must be the last character.
+  let depth = 0;
+  for (const ch of body) {
+    if (ch === "(") depth++;
+    else if (ch === ")" && --depth < 0) return value;
+  }
+  if (depth !== 0 || /^\s*from(?:\s|$)/i.test(body)) return value;
+
+  let out = "";
+  let changed = false;
+  let i = 0;
+  while (i < body.length) {
+    const ch = body[i]!;
+    if (/[\s,/]/.test(ch)) {
+      out += ch;
+      i++;
+      continue;
+    }
+    let j = i;
+    let d = 0;
+    for (; j < body.length; j++) {
+      const c = body[j]!;
+      if (c === "(") d++;
+      else if (c === ")") d--;
+      else if (d === 0 && /[\s,/]/.test(c)) break;
+    }
+    const token = body.slice(i, j);
+    if (VAR_ONLY.test(token)) {
+      const resolved = resolveOperand(token);
+      if (resolved === null) return null;
+      out += resolved;
+      changed = true;
+    } else if (/var\(/i.test(token)) {
+      return null;
+    } else {
+      out += token;
+    }
+    i = j;
+  }
+  return changed ? `${v.slice(0, bodyStart)}${out})` : value;
 }
 
 function classifyValue(value: string): TokenKind {

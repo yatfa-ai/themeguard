@@ -55,7 +55,8 @@ export interface UnreadColor {
   /**
    * The syntax that kept the token out: `light-dark`, `color-mix`,
    * `relative-color`, `functional-color(var/calc)` (an rgb/hsl/hwb/lab/lch/
-   * oklab/oklch call with a `var()` or `calc()` argument), `color(<space>)`,
+   * oklab/oklch call with a `var()` or `calc()` argument that was not evaluated
+   * in this view), `color(<space>)`,
    * `currentColor`, `system-color` or `channel-triple` (a bare three-number
    * value such as `255 255 255` or `255, 255, 255` that no rgb()/rgba()
    * wrapper evidence read).
@@ -156,8 +157,11 @@ export function unreadColorSyntax(value: string): string | null {
   if (RELATIVE_FUNCTIONS.has(call.name) && /^from(?:\s|$)/i.test(body)) {
     return "relative-color";
   }
-  // A colour function whose argument is a `var()` / `calc()` the parser does
-  // not substitute (`hsl(var(--h) 0% 13.3%)`, `rgb(34 34 34 / var(--a))`).
+  // A colour function whose `var()` / `calc()` argument was NOT evaluated in
+  // this view (a `var()` that is undeclared, loops or resolves to a non-numeric
+  // word, a `calc()` argument, a `var()` nested in another function): the
+  // resolver substitutes every `var()` argument that reads as channel text, so
+  // only the leftovers reach here (`hsl(var(--h) 0% 13.3%)` with `--h: red`).
   // Whole-call only, so `0 1px 2px rgb(var(--x))` never reaches here; `color()`
   // keeps its own `color(<space>)` label.
   if (
