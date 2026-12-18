@@ -113,6 +113,20 @@
  * element, and (at read time) a missing or unreadable path are errors naming
  * the element. An absent key is byte-identical to the config without it.
  *
+ * ── The co-loaded axis: `shared` ──────────────────────────────────────────
+ * A site with one token sheet plus N per-page sheets, linked together by the
+ * HTML layout rather than by `@import`, audits with false findings: each page
+ * sheet reports the shared sheet's tokens unresolved, and the shared sheet
+ * reports tokens dead that the pages read. `"shared": ["public/y.css"]` names
+ * the co-loaded sheets (files, or directories walked for `*.css`, relative to
+ * the config's directory): the audited stylesheet's resolver is given their
+ * scopes, registrations and declarations as read-only context, and no finding
+ * whose every site lies in them is reported. Explicit declaration, never
+ * inference. Validation is `consumers`': a non-array, a non-string or blank
+ * element, and (at read time) a missing or unreadable path or a directory
+ * with no `*.css` are errors naming the element. An absent key is
+ * byte-identical to the config without it. See {@link readShared}.
+ *
  * ── The discovery axis: `exclude` ────────────────────────────────────────
  * A directory run (`themeguard .`) audits every stylesheet under the tree,
  * build output and vendored libraries included. `"exclude": ["dist",
@@ -336,6 +350,19 @@ export interface ConfigDocument {
    */
   readonly consumers?: readonly string[];
   /**
+   * The `shared` key — files or directories (relative to this config's
+   * directory, literal paths) naming stylesheets a layout loads BESIDE the
+   * audited one without an `@import` between them: their scopes, `@property`
+   * registrations and declarations are read-only CONTEXT for the audited
+   * stylesheet's resolver, and no finding whose every site lies in them is
+   * reported in that run. `undefined` when the key is absent, which keeps every
+   * report byte-identical to before the key existed. Only the SHAPE is
+   * validated here (the parse is pure); the paths are read by
+   * {@link readShared}, which refuses a missing, unreadable or CSS-less one by
+   * name.
+   */
+  readonly shared?: readonly string[];
+  /**
    * The `exclude` key — files or directories (relative to this config's
    * directory, resolved like `consumers`) that a DIRECTORY run's discovery
    * prunes: a discovered stylesheet under one is not audited as an entry. It
@@ -436,12 +463,20 @@ export function parseConfigDocument(raw: string, path: string): ConfigDocument {
     throw new ConfigError(path, `expected a JSON object with a "suppress" key`);
   }
 
-  const allowed = ["suppress", "suppress-rule", "themes", "themeAttributes", "consumers", "exclude"];
+  const allowed = [
+    "suppress",
+    "suppress-rule",
+    "themes",
+    "themeAttributes",
+    "consumers",
+    "exclude",
+    "shared",
+  ];
   for (const key of Object.keys(parsed)) {
     if (!allowed.includes(key)) {
       throw new ConfigError(
         path,
-        `unknown key "${key}" — expected "suppress", "suppress-rule", "themes", "themeAttributes", "consumers" or "exclude". A key this package does not know would otherwise do nothing, silently.`,
+        `unknown key "${key}" — expected "suppress", "suppress-rule", "themes", "themeAttributes", "consumers" or "exclude" (or "shared", the co-loaded sheets). A key this package does not know would otherwise do nothing, silently.`,
       );
     }
   }
@@ -465,6 +500,9 @@ export function parseConfigDocument(raw: string, path: string): ConfigDocument {
   const exclude =
     parsed["exclude"] === undefined ? undefined : parseExclude(parsed["exclude"], path);
 
+  const shared =
+    parsed["shared"] === undefined ? undefined : parseShared(parsed["shared"], path);
+
   return {
     suppress,
     disabledRules,
@@ -472,6 +510,7 @@ export function parseConfigDocument(raw: string, path: string): ConfigDocument {
     themeAttributes,
     ...(consumers !== undefined ? { consumers } : {}),
     ...(exclude !== undefined ? { exclude } : {}),
+    ...(shared !== undefined ? { shared } : {}),
   };
 }
 
@@ -600,6 +639,27 @@ function parseConsumers(value: unknown, path: string): readonly string[] {
       throw new ConfigError(
         path,
         `element ${index + 1} of "consumers": must be a non-blank path to a file or directory, relative to this config's directory, got ${JSON.stringify(
+          element ?? null,
+        )}`,
+      );
+    }
+    return element;
+  });
+}
+
+/**
+ * `shared`: `consumers`' validation, for the sheets a layout co-loads — the
+ * array-shape gate and a non-blank string per element, paths relative to the
+ * config's directory. Whether a path exists, can be read and (for a
+ * directory) holds any `*.css` is decided by {@link readShared}, which the CLI
+ * runs before any report prints and which names the element on a miss.
+ */
+function parseShared(value: unknown, path: string): readonly string[] {
+  return mapArrayKey(value, path, "shared", "file or directory paths", (element, index) => {
+    if (typeof element !== "string" || element.trim() === "") {
+      throw new ConfigError(
+        path,
+        `element ${index + 1} of "shared": must be a non-blank path to a stylesheet or a directory of them, relative to this config's directory, got ${JSON.stringify(
           element ?? null,
         )}`,
       );

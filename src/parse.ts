@@ -487,6 +487,29 @@ export interface Stylesheet {
    * (see {@link unrecognisedClassTheme} for the matching half).
    */
   readonly themes?: readonly string[];
+  /**
+   * The co-loaded sheets the config's `shared` key named, as {@link
+   * loadStylesheet} read them in as read-only context — absent unless at
+   * least one sheet was read, so a sheet audited without the key (or with
+   * one that names only the audited file itself) is byte-identical to what it
+   * was before the key existed.
+   */
+  readonly shared?: SharedContext;
+}
+
+/**
+ * What {@link loadStylesheet} read for the `shared` key: the sheets (sorted,
+ * as the report spells them), how many distinct custom-property names each
+ * declares, and the entry-relative `origin` of every file whose content was
+ * spliced in as shared — the sheets themselves and anything THEY import. The
+ * audit reads `origins` to drop a finding whose every site lies in shared
+ * content: the shared sheets are context, never the subject.
+ */
+export interface SharedContext {
+  readonly files: readonly { readonly path: string; readonly names: number }[];
+  /** Distinct custom-property names declared across every shared sheet. */
+  readonly names: number;
+  readonly origins: readonly string[];
 }
 
 /**

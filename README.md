@@ -503,7 +503,9 @@ human merely *listed together*: `themeguard a.css b.css` audits two independent 
 the source says how they relate, and a rule that guessed at a relationship would report defects in a
 document nobody wrote. What does cross is what the source *declares*: an `@import` edge is composition with
 CSS-defined semantics, and along it the audit reads one document — see
-[Stylesheets composed with `@import`](#stylesheets-composed-with-import).
+[Stylesheets composed with `@import`](#stylesheets-composed-with-import) — and so does a relationship *you* declare
+in the config: a layout that links a token sheet beside every page sheet, with no `@import` between them, says so
+through [`shared`](#sheets-a-layout-loads-together--shared).
 
 ## Install
 
@@ -1233,7 +1235,9 @@ JS/TS parser, no AST, no evaluation of the Tailwind config. Every `var(--name` i
 paren allowed; a name inside a `var()` fallback counts too) is a use of `--name`. Only that shape counts — a bare
 `"--background"` string, a `/* --card */` comment or a `--muted:` declaration in a consumer credits nothing. A
 directory is walked with the stylesheet discovery's rules (`node_modules`, dot-directories and symlinked
-directories skipped) over `.js .cjs .mjs .ts .tsx .jsx .html .htm .vue .svelte .astro .json`.
+directories skipped) over `.js .cjs .mjs .ts .tsx .jsx .html .htm .vue .svelte .astro .json .css`, so a directory
+of page sheets (`"consumers": ["public/pages"]`) credits the shared token sheet's `dead-token` without naming
+each file. A file named explicitly is read whatever it is called.
 
 The uses feed `dead-token` and no other rule: a consumer naming `--typo` changes no `unresolved-reference`,
 `theme-partial-token` or `cycle-reference` count, and a declared token no consumer names is still reported dead.
@@ -1245,6 +1249,54 @@ The report gains a `consumers` section after `coverage` — each file read (sort
 it uses and how many declared tokens it credited — and `--json` an additive `consumers` key
 (`{files: [{path, names, credited}], names, credited, creditedTokens}`), last in the object. Without the key
 neither exists, and the report and exit code are byte-identical to before.
+
+### Sheets a layout loads together — `shared`
+
+A site can ship one token sheet plus N per-page sheets, linked together by the HTML layout (`<link>` tags), not by
+`@import`. Audited one at a time each sheet lies about the other: every page sheet reports the shared tokens
+`unresolved-reference` (they are declared in the token sheet the layout also loads), and the token sheet reports
+`dead-token` for names its pages read. Nothing in the CSS says the sheets belong together, and themeguard does not
+infer it from markup or an asset pipeline — **you declare it**, in the config:
+
+```json
+{
+  "shared": ["public/y.css", "public/ui.css"],
+  "consumers": ["public/pages"]
+}
+```
+
+`shared` names the sheets every audited stylesheet is loaded *with* — each element a file or a directory,
+relative to the config's directory (the base `consumers` and `exclude` use), literal paths only. A directory is
+walked for `*.css` with the stylesheet discovery's rules (`node_modules` and dot-directories skipped) and the
+config's `exclude` honoured.
+
+- **Context, not subject.** Each shared sheet is spliced in through the loader's `@import` path — before the audited
+  stylesheet's own statements, each item carrying its `origin` (`../y.css`) — but only its scopes, `@property`
+  registrations and declarations: they resolve the audited sheet's `var()` chains, per-theme views and
+  registrations exactly as if the declaration sat in the audited file (a token declared only in a shared
+  `[data-theme="dark"]` block resolves in the dark view and stays absent from the base view). The shared sheets'
+  own `var()` uses, `themeguard-ignore` directives and failed imports are not carried, and **no finding whose
+  every site lies in a shared sheet is reported in this run** — the shared sheet's own defects are the shared
+  sheet's own audit's to report, not repeated in every page's. A finding that has a site in the audited sheet
+  (a collision between a page token and a shared one, a page's `var(--typo)`) is reported whole.
+- **Not a switch-off.** `shared` never turns a rule off: a reference to a name no sheet — page or shared — declares
+  is still `unresolved-reference`.
+- **The mirror problem is `consumers`.** The shared sheet's own audit still sees its tokens read by nothing it
+  can see; name the page directory under [`consumers`](#consumers-outside-the-stylesheet--consumers), whose
+  directory walk reads `.css`, and the pages' `var()` uses credit `dead-token`.
+- **What it does not do.** It reads no HTML and models no cascade or load order between the bundles beyond
+  "shared sheets first, the audited sheet after"; inline `style="--x: …"` setters are invisible; no rule changes.
+  An audited file listed in `shared` itself is skipped (an audit with nothing else to read is byte-identical to no
+  key), and so is a file the audited sheet already `@import`s — that one is its own content, not context.
+
+Validation is `consumers`' discipline: a non-array, a non-string or blank element, a path that does not exist or
+cannot be read, and a directory holding no `*.css` each exit `2` naming the element (`element 1 of "shared":
+"missing.css" does not exist …`), with no report printed.
+
+The report gains a `shared` section after `coverage` (and `consumers`) — each sheet read, sorted, with how many
+declared names it contributed — and `--json` an additive `shared` key (`{files: [{path, names}], names}`), last in the
+object. Without the key, or when every named file is skipped, neither exists and the report and exit code are
+byte-identical to before.
 
 ### Keeping build output and vendored CSS out of a directory run — `exclude`
 
@@ -1655,6 +1707,7 @@ facts and passes no judgement, the upper one judges those facts and nothing else
 | `src/audit.ts` | `audit(resolved)` — the nine rules in one pass, returning findings tagged `collision`, `dead-token`, `scale-collapse`, `family-consistency`, `unresolved-reference`, `cycle-reference`, `duplicate-declaration`, `unresolved-import` or `theme-partial-token`, plus the per-theme coverage inventory. Passing `suppressions` moves caller-declared findings out of `findings` and the counts into a `suppressed` leg, and the entries that matched nothing onto `unmatchedSuppressions`. Passing `disabledRules` moves a whole rule's output out of the report's live legs — findings off `findings` and the counts onto `suppressedDisabled`, and (for `scale-collapse`, the one rule with a second channel) skipped pairs off `skipped` onto `skippedDisabled` — the project-level policy face, checked before the per-entry match, so an entry naming a disabled rule stays unmatched and the report can say why. Also publishes the suppression matcher's own halves — `matchesEntryIdentity`, `findingSiteCoordinates`, `findingLinesIn`, `siteLineCovers`, `closureOrigins` — and the two reads over a FINISHED report that diagnose an unmatched judgement without suppressing anything: `crossFileAims`, which says which site-scoped judgement would govern a live finding one `@import` edge away, and `themelessAims`, which says which `theme`-scoped judgement names a rule that reports no theme at all. |
 | `src/config.ts` | `themeguard.config.json` — optional, discovered at or above the stylesheet (nearest ancestor wins; a config beside the stylesheet is the first hop). Parses and validates the `suppress` entries (strictly: an unhonourable config is an error naming the entry, never a silent skip) and the `suppress-rule` policy — an array of rule ids to turn off whole, validated against the same rule-id list the entries' `rule` field names, an unknown id an error naming the element — into the structured declarations `audit()` filters a finished report by. Also validates the shape of the `consumers` and `exclude` keys. |
 | `src/consumers.ts` | `readConsumers` — reads the files the config's `consumers` key names (files, or directories walked like stylesheet discovery) as text and returns the distinct `var(--name` names each uses, which `audit()` counts as uses for `dead-token` only; a missing or unreadable path is a `ConfigError` naming the element. |
+| `src/shared.ts` | `readShared` — resolves the config's `shared` key (files, or directories walked for `*.css` with stylesheet discovery's rules and the config's `exclude`) into the co-loaded sheets `loadStylesheet` splices in as read-only context; a missing or unreadable path, or a directory with no `*.css`, is a `ConfigError` naming the element. |
 | `src/rules/` | One module per question. Each docstring carries its judgement heuristics and, more usefully, what it deliberately does **not** report. `rules/coverage.ts` also carries the coverage inventory itself (its population includes `@property` registrations) — the facts rule 4 is measured over, printed by the CLI as an informational section and never an exit code. `rules/finding.ts` carries the shared citation the clauses are built from — `citeSite` for one site and `citeSiteList` for a list, which `positionClause` is now the `Declared at …` frame around, so a sibling clause needing the same file-aware spelling reads it rather than re-deriving it. It also declares `THEMELESS_RULES` — the five rules that report `theme: null` by construction, the stance the unmatched section's dead-theme-scope diagnosis reads rather than inferring from one run's findings. |
 | `src/cli.ts` | The command. I/O and presentation over `audit()` — no rule, no heuristic and no judgement of its own. Two renderers over the same report: the default prose, and `--json`'s NDJSON projection, which serializes the report verbatim for a pipeline caller. |
 
