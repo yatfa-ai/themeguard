@@ -23,7 +23,7 @@ const NINE_TOKENS = `
   --muted: color-mix(in oklch, #fff 90%, #000);
   --border: #ccc;
   --line: #ccc;
-  --accent: oklch(from var(--border) l c h);
+  --accent: lab(from var(--border) l a b);
   --sh: color(display-p3 1 0 0);
   --cc: currentColor;
 }

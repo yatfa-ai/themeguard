@@ -127,7 +127,7 @@ describe("declines (acceptance 5)", () => {
     ["a calc() argument", ":root{--x:rgb(calc(34) 34 34)}", "functional-color(var/calc)"],
     ["a var() nested in calc()", ":root{--h:10;--x:hsl(calc(var(--h) + 10) 60% 50%)}", "functional-color(var/calc)"],
     ["a compound operand", ":root{--h:calc(10 + 1);--x:hsl(var(--h) 60% 50%)}", "functional-color(var/calc)"],
-    ["a relative colour", ":root{--x:rgb(from #222 r g b)}", "relative-color"],
+    ["a relative colour in a space that stays declined", ":root{--x:hwb(from #222 h w b)}", "relative-color"],
   ])("%s stays non-color and listed", (_label, css, syntax) => {
     const r = resolveCss(css);
     expect(r.token("--x", ROOT_THEME)!.kind).toBe("non-color");

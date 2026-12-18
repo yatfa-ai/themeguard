@@ -104,7 +104,11 @@ const MODERN = /^(oklch|oklab|lab|lch|hwb|color)\(\s*([^)]*)\)$/i;
  * `color-mix()` outside the rectangular spaces it evaluates (polar, `xyz*`,
  * `lab`) or with an operand this function cannot read (`var()`, `currentColor`,
  * a system colour), a `light-dark()` expression, relative colour syntax
- * (`oklch(from var(--x) l c h)`), a non-sRGB `color()` space, a system colour,
+ * (`oklch(from var(--x) l c h)` — the resolver evaluates the rgb / hsl / oklab /
+ * oklch forms against their resolved origin through {@link relativeColorParts}
+ * and {@link evaluateRelativeColor} and hands this function the absolute
+ * literal, while `hwb` / `lab` / `lch` / `color()` relative forms stay unread),
+ * a non-sRGB `color()` space, a system colour,
  * `currentColor`. Callers classify those explicitly rather than pretending they
  * have a swatch. The pipeline reads a whole-value `light-dark()` through
  * {@link lightDarkParts} and hands this function only the resolved arm, so the
@@ -635,6 +639,334 @@ function parseModern(fn: string, body: string): Color | null {
 function polar(chroma: number, hueDeg: number): [number, number] {
   const rad = (hueDeg * Math.PI) / 180;
   return [chroma * Math.cos(rad), chroma * Math.sin(rad)];
+}
+
+// ── Relative colour syntax ─────────────────────────────────────────────────
+
+/** The colour functions whose relative form (`fn(from <origin> …)`) is evaluated. */
+export type RelativeColorFn = "rgb" | "hsl" | "oklab" | "oklch";
+
+/**
+ * The structure of a whole-value `<fn>(from <origin> <c1> <c2> <c3> [/ <alpha>])`,
+ * read without judging any part of it: `origin` and the slot texts are as
+ * written (trimmed).
+ */
+export interface RelativeColorParts {
+  /** `rgba` is read as `rgb`, `hsla` as `hsl`. */
+  readonly fn: RelativeColorFn;
+  /** The origin colour's text — a literal colour, a `var()` chain, anything a walk may resolve. */
+  readonly origin: string;
+  readonly slots: readonly [string, string, string];
+  /** The alpha slot, or `null` when omitted (the origin's own alpha then carries over). */
+  readonly alpha: string | null;
+}
+
+const RELATIVE_OPEN = /^(rgba?|hsla?|oklab|oklch)\(\s*from\s/i;
+
+/** Whitespace-and-slash tokens of `body` at parenthesis depth 0; `null` on unbalanced parens or a top-level comma. */
+function splitRelativeBody(body: string): string[] | null {
+  const tokens: string[] = [];
+  let depth = 0;
+  let start = -1;
+  const flush = (end: number): void => {
+    if (start >= 0) tokens.push(body.slice(start, end));
+    start = -1;
+  };
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === "(") {
+      depth++;
+      if (start < 0) start = i;
+    } else if (ch === ")") {
+      if (--depth < 0) return null;
+    } else if (depth === 0 && ch === ",") {
+      return null;
+    } else if (depth === 0 && /\s/.test(ch)) {
+      flush(i);
+    } else if (depth === 0 && ch === "/") {
+      flush(i);
+      tokens.push("/");
+    } else if (start < 0) {
+      start = i;
+    }
+  }
+  if (depth !== 0) return null;
+  flush(body.length);
+  return tokens;
+}
+
+/**
+ * Read a whole-value relative colour of one of the functions this file
+ * evaluates — `rgb()`/`rgba()`, `hsl()`/`hsla()`, `oklab()`, `oklch()` — as
+ * `{ fn, origin, slots, alpha }`. `null` when the value is not one: a
+ * different function (`hwb`, `lab`, `lch`, `color()` stay declined), an
+ * absolute colour, a legacy comma form, or a shape that is not
+ * `from <origin> <c1> <c2> <c3> [/ <alpha>]`.
+ */
+export function relativeColorParts(value: string): RelativeColorParts | null {
+  const v = value.trim();
+  const open = v.match(RELATIVE_OPEN);
+  if (open === null || !v.endsWith(")")) return null;
+  const body = v.slice(v.indexOf("(") + 1, -1);
+  let depth = 0;
+  for (const ch of body) {
+    if (ch === "(") depth++;
+    else if (ch === ")" && --depth < 0) return null;
+  }
+  if (depth !== 0) return null;
+  const tokens = splitRelativeBody(body);
+  if (tokens === null || tokens[0].toLowerCase() !== "from") return null;
+  const rest = tokens.slice(1);
+  const slash = rest.indexOf("/");
+  let alpha: string | null = null;
+  let head = rest;
+  if (slash >= 0) {
+    if (slash !== rest.length - 2 || rest[slash + 1] === "/") return null;
+    alpha = rest[slash + 1];
+    head = rest.slice(0, slash);
+  }
+  if (head.length !== 4 || head.includes("/")) return null;
+  const name = open[1].toLowerCase();
+  const fn: RelativeColorFn = name.startsWith("rgb") ? "rgb" : name.startsWith("hsl") ? "hsl" : (name as RelativeColorFn);
+  return { fn, origin: head[0], slots: [head[1], head[2], head[3]], alpha };
+}
+
+/** RGB bytes to HSL, hue in degrees and saturation / lightness as 0–100 numbers. A grey's hue is 0. */
+function srgbBytesToHsl(c: Color): [number, number, number] {
+  const r = c.r / 255;
+  const g = c.g / 255;
+  const b = c.b / 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d === 0) return [0, 0, l * 100];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let h: number;
+  if (max === r) h = ((g - b) / d) % 6;
+  else if (max === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s * 100, l * 100];
+}
+
+/** Chroma below this reads as achromatic: the hue is powerless and its keyword is 0. */
+const POWERLESS_CHROMA = 1e-4;
+
+/** A tiny recursive-descent evaluator for the `calc()` bodies a relative-colour slot may carry. */
+function evalCalc(
+  text: string,
+  keywords: Readonly<Record<string, number>>,
+  percentRef: number,
+): number | null {
+  interface Tok { kind: "num" | "pct" | "id" | "op" | "(" | ")"; text: string; value?: number }
+  const toks: Tok[] = [];
+  let i = 0;
+  const NUM = /[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?/y;
+  const operand = (t: Tok | undefined): boolean =>
+    t !== undefined && (t.kind === "num" || t.kind === "pct" || t.kind === "id" || t.kind === ")");
+  while (i < text.length) {
+    const ch = text[i];
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    const prev = toks[toks.length - 1];
+    if (ch === "(" || ch === ")") {
+      toks.push({ kind: ch, text: ch });
+      i++;
+    } else if (ch === "*" || ch === "/") {
+      toks.push({ kind: "op", text: ch });
+      i++;
+    } else if ((ch === "+" || ch === "-") && operand(prev)) {
+      // A binary +/- needs whitespace on both sides, as in CSS.
+      if (!/\s/.test(text[i - 1] ?? "") || !/\s/.test(text[i + 1] ?? "")) return null;
+      toks.push({ kind: "op", text: ch });
+      i++;
+    } else if (/[0-9.+-]/.test(ch)) {
+      if (operand(prev)) return null;
+      NUM.lastIndex = i;
+      const m = NUM.exec(text);
+      if (m === null) return null;
+      i += m[0].length;
+      const n = Number(m[0]);
+      if (text[i] === "%") {
+        i++;
+        toks.push({ kind: "pct", text: "%", value: (n / 100) * percentRef });
+      } else {
+        toks.push({ kind: "num", text: m[0], value: n });
+      }
+      if (/[a-z0-9_.-]/i.test(text[i] ?? "")) return null; // a unit, or a stray tail
+    } else if (/[a-z]/i.test(ch)) {
+      const m = /[a-z][a-z0-9_-]*/iy;
+      m.lastIndex = i;
+      const id = m.exec(text)![0];
+      if (operand(prev)) return null;
+      i += id.length;
+      toks.push({ kind: "id", text: id.toLowerCase() });
+    } else {
+      return null;
+    }
+  }
+
+  let pos = 0;
+  const peek = (): Tok | undefined => toks[pos];
+  // factor → number | percentage | keyword | calc?( expr )
+  const factor = (): { v: number; pct: boolean } | null => {
+    const t = toks[pos++];
+    if (t === undefined) return null;
+    if (t.kind === "num") return { v: t.value as number, pct: false };
+    if (t.kind === "pct") return { v: t.value as number, pct: true };
+    if (t.kind === "id") {
+      if (t.text === "calc" && peek()?.kind === "(") {
+        pos++;
+        const inner = expr();
+        if (inner === null || toks[pos++]?.kind !== ")") return null;
+        return { v: inner, pct: false };
+      }
+      if (!Object.prototype.hasOwnProperty.call(keywords, t.text)) return null;
+      return { v: keywords[t.text], pct: false };
+    }
+    if (t.kind === "(") {
+      const inner = expr();
+      if (inner === null || toks[pos++]?.kind !== ")") return null;
+      return { v: inner, pct: false };
+    }
+    return null;
+  };
+  const term = (): number | null => {
+    const first = factor();
+    if (first === null) return null;
+    let acc = first.v;
+    for (let t = peek(); t?.kind === "op" && (t.text === "*" || t.text === "/"); t = peek()) {
+      pos++;
+      const rhs = factor();
+      if (rhs === null) return null;
+      // A percentage divisor has no unambiguous reading as a number.
+      if (t.text === "/") {
+        if (rhs.pct || rhs.v === 0) return null;
+        acc /= rhs.v;
+      } else {
+        acc *= rhs.v;
+      }
+    }
+    return acc;
+  };
+  const expr = (): number | null => {
+    let acc = term();
+    if (acc === null) return null;
+    for (let t = peek(); t?.kind === "op" && (t.text === "+" || t.text === "-"); t = peek()) {
+      pos++;
+      const rhs = term();
+      if (rhs === null) return null;
+      acc = t.text === "+" ? acc + rhs : acc - rhs;
+    }
+    return acc;
+  };
+  const result = expr();
+  if (result === null || pos !== toks.length || !Number.isFinite(result)) return null;
+  return result;
+}
+
+/**
+ * One channel slot of a relative colour as a number: a bare keyword, a number
+ * or percentage literal (a percentage is that share of `percentRef`; a hue
+ * slot also reads the angle units), or a `calc()` over keywords, numbers and
+ * percentages. Anything else — `none`, a `var()`, another function — is `null`.
+ */
+function relativeSlot(
+  raw: string,
+  keywords: Readonly<Record<string, number>>,
+  percentRef: number,
+  isHue: boolean,
+): number | null {
+  const text = raw.trim();
+  const lower = text.toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(keywords, lower)) return keywords[lower];
+  if (/^calc\(/i.test(text) && text.endsWith(")")) return evalCalc(text, keywords, percentRef);
+  if (lower === "none") return null;
+  const n = isHue ? hueDegrees(lower) : channelValue(lower, percentRef);
+  return n !== null && Number.isFinite(n) ? n : null;
+}
+
+const fmt = (n: number): string => String(Number(n.toPrecision(12)));
+
+/**
+ * Evaluate a relative colour against its already-resolved `origin` and return
+ * the equivalent ABSOLUTE literal (`oklch(0.62 0.19 259)`, `rgb(59 130 246 /
+ * 0.4)`), which {@link parseColor} then reads like any other. The origin is
+ * converted into the function's own space to bind the channel keywords
+ * (`r g b`, `h s l` with s and l as 0–100 numbers, `l a b`, `l c h`, plus
+ * `alpha` everywhere); an omitted alpha is the origin's own, as in CSS Color 5.
+ *
+ * `null` — the token stays as written — for a slot that is not a keyword, a
+ * number / percentage or a `calc()` of those (a `var()`, `none`, another
+ * function), a keyword of another function's space (`rgb(from #fff l c h)`),
+ * and a result that is not finite (`calc(l / 0)`). Every keyword of the
+ * function's OWN space is valid in every slot, so `oklch(from #fff h c l)` is
+ * evaluated as written (the hue bound into the lightness slot).
+ *
+ * The origin is the sRGB byte colour {@link parseColor} placed it at, so an
+ * out-of-gamut origin is already clipped, and values are not clamped between
+ * the keyword binding and the result — only the final literal is, by the
+ * ordinary parse.
+ */
+export function evaluateRelativeColor(parts: RelativeColorParts, origin: Color): string | null {
+  const alphaKeyword = origin.a;
+  let keywords: Record<string, number>;
+  let refs: [number, number, number];
+  let hueSlot = -1;
+  switch (parts.fn) {
+    case "rgb":
+      keywords = { r: origin.r, g: origin.g, b: origin.b, alpha: alphaKeyword };
+      refs = [255, 255, 255];
+      break;
+    case "hsl": {
+      const [h, s, l] = srgbBytesToHsl(origin);
+      keywords = { h, s, l, alpha: alphaKeyword };
+      refs = [NaN, 100, 100];
+      hueSlot = 0;
+      break;
+    }
+    case "oklab": {
+      const [l, a, b] = srgbBytesToOklab(origin);
+      keywords = { l, a, b, alpha: alphaKeyword };
+      refs = [1, 0.4, 0.4];
+      break;
+    }
+    default: {
+      const [l, a, b] = srgbBytesToOklab(origin);
+      const c = Math.hypot(a, b);
+      const h = c < POWERLESS_CHROMA ? 0 : ((Math.atan2(b, a) * 180) / Math.PI + 360) % 360;
+      keywords = { l, c, h, alpha: alphaKeyword };
+      refs = [1, 0.4, NaN]; // a hue takes no percentage: one in a hue slot goes non-finite and declines
+      hueSlot = 2;
+    }
+  }
+  const out: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const n = relativeSlot(parts.slots[i], keywords, refs[i], i === hueSlot);
+    if (n === null) return null;
+    out.push(n);
+  }
+  let alpha = alphaKeyword;
+  if (parts.alpha !== null) {
+    const a = relativeSlot(parts.alpha, keywords, 1, false);
+    if (a === null) return null;
+    alpha = a;
+  }
+  alpha = clampAlpha(alpha);
+  const tail = alpha === 1 ? "" : ` / ${fmt(alpha)}`;
+  const [c1, c2, c3] = out.map(fmt);
+  switch (parts.fn) {
+    case "rgb":
+      return `rgb(${c1} ${c2} ${c3}${tail})`;
+    case "hsl":
+      return `hsl(${c1} ${c2}% ${c3}%${tail})`;
+    case "oklab":
+      return `oklab(${c1} ${c2} ${c3}${tail})`;
+    default:
+      return `oklch(${c1} ${c2} ${c3}${tail})`;
+  }
 }
 
 type Vec3 = readonly [number, number, number];
