@@ -140,6 +140,9 @@ Tailwind v4's two `@theme` forms are different things and are read differently:
   not known to come from your `:root`: such a theme's coverage row states what it declares and asserts no inheritance, and
   `family-consistency` / `theme-partial-token` skip it. daisyUI's built-in theme tables are not vendored. Every other `@plugin`
   (`"daisyui"`, `"./x.js"`, …) is unread, as before.
+- **daisyUI's theme-controller selector** `:root:has(input.theme-controller[value=dark]:checked)` — daisyUI's own published CSS writes
+  it beside `[data-theme=dark]` (a selector-list member in v5, a twin block in v4) — is read as the theme `dark`, exactly as
+  `[data-theme=dark]` is, so daisyUI's `themes.css` / `daisyui.css` / `full.css` audit instead of exiting 2.
 
 Naming a `.vue`, `.svelte`, `.astro`, `.html` or `.htm` file audits the CSS inside its `<style>` blocks
 (any attributes — `scoped`, `lang="css"`, `media`, `is:global`), reported at the file's own line and
@@ -297,6 +300,10 @@ names) — the same bar again — themeguard exits 2 naming the selector; write 
 recognised spelling (`:root.dark`, `[data-theme=dark]`, or a `prefers-color-scheme` block). A small
 conditional override (`:root:has(#dark:checked) { --accent: red; }`), negation-only spellings
 (`:root:not(.dark)`) and a second plain `:root` block keep today's reading.
+One state spelling is read rather than refused: daisyUI's theme controller, `:root:has(<element>.theme-controller[value=X]:checked)`
+(any element name or none, bare or quoted `X`, one compound argument), is theme `X`, the fact `[data-theme=X]` states. Anything
+narrower or different (`:root:has(#dark:checked)`, `:root:has(input.theme-controller:checked)` with no `value`,
+`:root:has(.toggle[value=dark]:checked)`) is still refused.
 
 Likewise refused: a full palette written under an attribute selector with an operator other than `=` —
 `[data-theme^="dark"]`, `[data-theme*=dark]`, `:root[data-theme~=dark]`, an unconfigured
