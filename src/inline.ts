@@ -14,7 +14,7 @@
  * page itself declares the name, outside any stylesheet, where no CSS read can
  * see it. The key lets the user NAME those files.
  *
- * A host ENTRY's own markup is credited too, ZERO-CONFIG, with the same two
+ * A host ENTRY's own markup is credited too, ZERO-CONFIG, with the same
  * anchors: `loadStylesheet` keeps the entry's raw text aside before its
  * `<style>` extraction blanks it and runs {@link inlineStyleNames} on it
  * directly — no config needed, and not through {@link readInline} (that read
@@ -23,8 +23,9 @@
  *
  * ── Text, not a parser ─────────────────────────────────────────────────────
  * An inline file is read as TEXT, the `consumers` house style. There is no
- * HTML parser, no JS parser, no AST: names are credited from exactly two
- * anchors.
+ * HTML parser, no JS parser, no AST: names are credited from exactly five
+ * anchors — the two literal-markup/JS ones (A, B) and the three idioms
+ * `.svelte`, `.vue` and `.astro` host files use (C, D, E).
  *
  *   (A) STYLE-ATTRIBUTE VALUES — `style="…"` or `style='…'` (an attribute
  *       spelling: `data-style` and friends do not match), and every
@@ -39,6 +40,25 @@
  *       name; nor may a `--x` literal anywhere but first-argument position
  *       (a `getPropertyValue('--x')` read or a second-argument mention
  *       establishes nothing).
+ *
+ *   (C) SVELTE STYLE DIRECTIVE — `style:--name={…}` as an attribute (the
+ *       same word-boundary refusal as (A): `data-style:--x` does not match),
+ *       followed by `=`, a `|modifier`, whitespace, `/` or `>`. A
+ *       non-custom directive (`style:color={c}`) credits nothing.
+ *
+ *   (D) VUE STYLE BINDING KEYS — inside the captured value of a `:style` or
+ *       `v-bind:style` attribute, a quoted key (`'--a'`, `"--a"` or
+ *       backtick-quoted) in KEY position (right after `{` or `,`) and
+ *       followed by `:`. A quoted `--x` that is a value (`{ color: '--x' }`)
+ *       or has no following colon credits nothing. The array form
+ *       (`[{ '--a': a }, { '--b': b }]`) credits every key.
+ *
+ *   (E) ASTRO `define:vars` — on a `<style …>` opening tag, the keys of the
+ *       literal `{{ … }}` object: shorthand `ink`, `ink: expr`, or quoted
+ *       `'ink-2': expr`. Each credits `--<key>` verbatim (no kebab-casing). A
+ *       non-literal argument, `define:vars` on any other tag, and any
+ *       ambiguous entry (spread, computed key, an entry cut off by the end of
+ *       the text) credit nothing for that entry.
  *
  * Like `consumers`, the read is loose at the text level by design: a
  * `--x: …` inside an HTML comment in a named file credits, exactly as a
@@ -116,9 +136,164 @@ const INLINE_DECLARATION = /(--[\w-]+)\s*:/g;
 const SET_PROPERTY = /\bsetProperty\(\s*['"](--[\w-]+)['"]/g;
 
 /**
+ * Anchor (C): a Svelte style directive, `style:--name`. The lookbehind refuses
+ * a preceding word character or `-` (so `data-style:--x` is not one), and the
+ * name must be followed by `=`, a `|modifier`, whitespace, `/` or `>` — a
+ * non-custom directive (`style:color={c}`) never matches the `--` head.
+ */
+const SVELTE_STYLE_DIRECTIVE = /(?<![-\w])style:(--[\w-]+)(?=[=|\s/>])/g;
+
+/** Anchor (D)'s attribute: a Vue `:style` / `v-bind:style` binding and its quoted value. */
+const VUE_STYLE_BINDING = /(?<![-\w])(?::|v-bind:)style\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+
+/**
+ * Anchor (D)'s key: a quoted `--name` in KEY position — right after `{` or `,`
+ * (so a ternary arm `c ? '--x' : y` or a value `{ k: '--x' }` is no key) — and
+ * followed by the colon.
+ */
+const QUOTED_STYLE_KEY = /(?<=[{,]\s*)(['"`])(--[\w-]+)\1\s*:/g;
+
+/** Anchor (E)'s tag: a `<style` opening, the only host of `define:vars` that credits. */
+const STYLE_OPEN = /<style(?=[\s/>])/g;
+
+const WHITESPACE = /\s/;
+
+/** The index just past the string literal opening at `start`, or -1 when it never closes. */
+function skipString(text: string, start: number): number {
+  const quote = text[start] as string;
+  for (let i = start + 1; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "\\") i++;
+    else if (ch === quote) return i + 1;
+  }
+  return -1;
+}
+
+/**
+ * Scan from `from`, tracking bracket depth and string literals, to the first
+ * `stops` character at depth 0. Returns its index, or -1 when the text ends
+ * first (or a string never closes) — the caller's ambiguity signal.
+ */
+function scanToStop(text: string, from: number, stops: string): number {
+  let depth = 0;
+  for (let i = from; i < text.length; i++) {
+    const ch = text[i] as string;
+    if (ch === "'" || ch === '"' || ch === "`") {
+      const end = skipString(text, i);
+      if (end < 0) return -1;
+      i = end - 1;
+    } else if (depth === 0 && stops.includes(ch)) {
+      return i;
+    } else if (ch === "{" || ch === "[" || ch === "(") {
+      depth++;
+    } else if (ch === "}" || ch === "]" || ch === ")") {
+      depth--;
+      if (depth < 0) return -1;
+    }
+  }
+  return -1;
+}
+
+/** The index just past the `}` matching the `{` at `start`, or -1 when unbalanced. */
+function skipBraces(text: string, start: number): number {
+  const close = scanToStop(text, start + 1, "}");
+  return close < 0 ? -1 : close + 1;
+}
+
+function skipSpace(text: string, from: number): number {
+  let i = from;
+  while (i < text.length && WHITESPACE.test(text[i] as string)) i++;
+  return i;
+}
+
+const OBJECT_IDENTIFIER = /[A-Za-z_$][\w$]*/y;
+const KEY_NAME = /^[\w-]+$/;
+
+/**
+ * The unambiguous keys of the object literal whose body starts at `from`
+ * (just past its `{`), as bare key names. An entry is credited only when its
+ * key is a plain identifier or a quoted string and the entry is terminated by
+ * a `,` or the closing `}`; a spread, a computed key, a method, an odd key
+ * spelling or an entry the text ends inside credits nothing and never throws.
+ */
+function objectKeys(text: string, from: number): string[] {
+  const keys: string[] = [];
+  let i = from;
+  for (;;) {
+    i = skipSpace(text, i);
+    const ch = text[i];
+    if (ch === undefined || ch === "}") return keys;
+    if (ch === ",") {
+      i++;
+      continue;
+    }
+    let key: string | undefined;
+    let valueFrom = i;
+    if (ch === "'" || ch === '"') {
+      const end = skipString(text, i);
+      if (end < 0) return keys;
+      const raw = text.slice(i + 1, end - 1);
+      const next = skipSpace(text, end);
+      if (text[next] === ":" && KEY_NAME.test(raw)) key = raw;
+      valueFrom = end;
+    } else {
+      OBJECT_IDENTIFIER.lastIndex = i;
+      const ident = OBJECT_IDENTIFIER.exec(text);
+      if (ident !== null) {
+        const after = skipSpace(text, i + ident[0].length);
+        const next = text[after];
+        if (!ident[0].includes("$") && (next === "," || next === "}" || next === ":")) {
+          key = ident[0];
+        }
+        valueFrom = i + ident[0].length;
+      }
+    }
+    // Skip the entry — its value, a spread, a computed key — to its terminator.
+    const stop = scanToStop(text, valueFrom, ",}");
+    if (stop < 0) return keys;
+    if (key !== undefined) keys.push(key);
+    i = stop;
+  }
+}
+
+/** Anchor (E): the `define:vars={{ … }}` keys of every `<style …>` opening tag. */
+function defineVarsNames(text: string, names: Set<string>): void {
+  for (const open of text.matchAll(STYLE_OPEN)) {
+    let i = (open.index as number) + open[0].length;
+    while (i < text.length) {
+      const ch = text[i] as string;
+      if (ch === ">") break;
+      if (ch === "'" || ch === '"' || ch === "`") {
+        const end = skipString(text, i);
+        if (end < 0) break;
+        i = end;
+      } else if (ch === "{") {
+        const end = skipBraces(text, i);
+        if (end < 0) break;
+        i = end;
+      } else if (text.startsWith("define:vars", i) && WHITESPACE.test(text[i - 1] as string)) {
+        let j = skipSpace(text, i + "define:vars".length);
+        i = j;
+        if (text[j] !== "=") continue;
+        j = skipSpace(text, j + 1);
+        if (text[j] !== "{") continue;
+        const inner = skipSpace(text, j + 1);
+        // A literal object only: `define:vars={vars}` names nothing here.
+        if (text[inner] === "{") {
+          for (const key of objectKeys(text, inner + 1)) names.add(`--${key}`);
+        }
+        i = j;
+      } else {
+        i++;
+      }
+    }
+  }
+}
+
+/**
  * Every distinct custom-property name the text's inline style surfaces
- * establish, sorted. Anchor (A) over every style-attribute value, then (B)
- * over the whole text; the two share one set.
+ * establish, sorted. Anchor (A) over every style-attribute value, (B) over the
+ * whole text, then the framework spellings (C), (D) and (E); all share one set.
  */
 export function inlineStyleNames(text: string): string[] {
   const names = new Set<string>();
@@ -131,6 +306,16 @@ export function inlineStyleNames(text: string): string[] {
   for (const match of text.matchAll(SET_PROPERTY)) {
     names.add(match[1] as string);
   }
+  for (const match of text.matchAll(SVELTE_STYLE_DIRECTIVE)) {
+    names.add(match[1] as string);
+  }
+  for (const match of text.matchAll(VUE_STYLE_BINDING)) {
+    const value = (match[1] ?? match[2]) as string;
+    for (const key of value.matchAll(QUOTED_STYLE_KEY)) {
+      names.add(key[2] as string);
+    }
+  }
+  defineVarsNames(text, names);
   return [...names].sort();
 }
 

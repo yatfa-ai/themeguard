@@ -241,3 +241,32 @@ describe("entry inline: the entry-frame fence", () => {
     expect(r.stdout).not.toContain("\ninline (");
   });
 });
+
+describe("entry inline: the framework spellings, zero-config and through the config key", () => {
+  const FILES: [string, string, string][] = [
+    ["S.svelte", `<div style:--ink={c} class="a">hi</div>\n<style>\n.a { color: var(--ink); }\n</style>\n`, "--ink"],
+    ["V.vue", `<template><div :style="[{ '--tone': tone }]" class="b">x</div></template>\n<style>\n.b { color: var(--tone); }\n</style>\n`, "--tone"],
+    ["A.astro", `<div class="c">x</div>\n<style define:vars={{ ink }}>\n.c { color: var(--ink); }\n</style>\n`, "--ink"],
+  ];
+  for (const [name, text, token] of FILES) {
+    it(`${name}: the entry credit and the config element agree, one row`, () => {
+      const zero = host(name, text);
+      const r = run(zero);
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("unresolved-reference (0)");
+      expect(json(zero).inline.names).toEqual([token]);
+      const configured = host(name, text, JSON.stringify({ inline: [name] }));
+      const report = json(configured);
+      expect(report.inline.files).toHaveLength(1);
+      expect(report.inline.names).toEqual([token]);
+    });
+  }
+
+  it("an Astro host whose define:vars is non-literal still reports the reference", () => {
+    const page = host("N.astro", `<style define:vars={vars}>\n.c { color: var(--ink); }\n</style>\n`);
+    const r = run(page);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toContain("[unresolved-reference] --ink");
+    expect(json(page).inline).toBeUndefined();
+  });
+});
