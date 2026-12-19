@@ -140,7 +140,14 @@ export interface PathElementReader {
   readonly emptyRefusal?: (where: string) => ConfigError;
   /** Whether a named FILE element is read (and refused on failure) inside the element loop, so a failure names the ELEMENT. */
   readonly readNamedInLoop: boolean;
-  /** The ConfigError a walk's own (non-ConfigError) failure is reported as. */
+  /**
+   * The ConfigError a walk's or prune's own failure is reported as — WHATEVER
+   * its type. A member's walk can throw a `ConfigError` of its own
+   * (`shared`'s walk is stylesheet discovery, which reads each nested config
+   * a walked directory holds), and the element clause and the config path
+   * the wrapper adds are that member's refusal's lock, so a `ConfigError`
+   * from the walk is wrapped like any other failure, never re-thrown bare.
+   */
   readonly unreadable: (where: string, error: unknown) => ConfigError;
 }
 
@@ -158,9 +165,11 @@ export interface PathElements {
  * unreadable path with {@link elementStatError}), walk a directory through the
  * key's walk / prune / empty-walk rules, and record every file the elements
  * reached — each once however many elements reach it, with the first element
- * that reached it kept in `named` for its read-failure refusal. A walk's own
- * failure is reported through `opts.unreadable`; the members' own refusals
- * (an empty walk, `shared`'s in-loop read) pass through as thrown.
+ * that reached it kept in `named` for its read-failure refusal. A walk's or
+ * prune's own failure is reported through `opts.unreadable`, whatever its
+ * type (see {@link PathElementReader.unreadable}); the loop's own refusals
+ * (an empty walk, the in-loop named-file read) are `ConfigError`s thrown
+ * directly and never pass through that wrapper.
  */
 export function readPathElements(
   configPath: string,
@@ -180,36 +189,44 @@ export function readPathElements(
     } catch (error) {
       throw elementStatError(configPath, where, error, opts.elementNames);
     }
-    try {
-      let reached: readonly string[];
-      if (isDir) {
-        const walked = new Set<string>();
+    let reached: readonly string[];
+    if (isDir) {
+      const walked = new Set<string>();
+      let pruned: readonly string[];
+      try {
         opts.walk(target, walked);
-        reached = opts.prune([...walked]);
-        if (reached.length === 0 && opts.emptyRefusal !== undefined) {
-          throw opts.emptyRefusal(where);
-        }
-      } else {
-        if (opts.readNamedInLoop) {
-          // The member reads a named file HERE, so a read failure names the
-          // ELEMENT — the same ENOENT-vs-unreadable construction the stat
-          // arm builds. The members that defer the read leave it to
-          // {@link readSourceFiles}, where a failure names the FILE.
-          try {
-            readFileSync(target, "utf8");
-          } catch (error) {
-            throw elementStatError(configPath, where, error, opts.elementNames);
-          }
-        }
-        reached = [target];
+        pruned = opts.prune([...walked]);
+      } catch (error) {
+        // A walk's or prune's own failure is ALWAYS the member's unreadable
+        // refusal, whatever its type — a member's walk can throw a
+        // ConfigError of its own (`shared`'s walk is stylesheet discovery,
+        // which reads each nested config a walked directory holds), and the
+        // element clause and the config path the wrapper adds are that
+        // member's refusal's lock, so a ConfigError from the walk is wrapped
+        // like any other failure, never re-thrown bare.
+        throw opts.unreadable(where, error);
       }
-      for (const file of reached) {
-        files.add(file);
-        if (!named.has(file)) named.set(file, where);
+      if (pruned.length === 0 && opts.emptyRefusal !== undefined) {
+        throw opts.emptyRefusal(where);
       }
-    } catch (error) {
-      if (error instanceof ConfigError) throw error;
-      throw opts.unreadable(where, error);
+      reached = pruned;
+    } else {
+      if (opts.readNamedInLoop) {
+        // The member reads a named file HERE, so a read failure names the
+        // ELEMENT — the same ENOENT-vs-unreadable construction the stat
+        // arm builds. The members that defer the read leave it to
+        // {@link readSourceFiles}, where a failure names the FILE.
+        try {
+          readFileSync(target, "utf8");
+        } catch (error) {
+          throw elementStatError(configPath, where, error, opts.elementNames);
+        }
+      }
+      reached = [target];
+    }
+    for (const file of reached) {
+      files.add(file);
+      if (!named.has(file)) named.set(file, where);
     }
   });
   return { files, named };

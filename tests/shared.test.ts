@@ -190,6 +190,23 @@ describe("shared: validation", () => {
     });
   }
 
+  it("wraps a nested config's own refusal in the element clause when a directory walk meets one", () => {
+    const { dir, page } = site(cfg({ shared: ["sheets"] }), {
+      "sheets/a.css": ":root { --ink: #111111; }\n",
+      "sheets/sub/themeguard.config.json": "{",
+    });
+    const r = run(page);
+    expect(r.code).toBe(2);
+    expect(r.stdout).toBe("");
+    // The walk is stylesheet discovery, which reads each nested config a
+    // walked directory holds; the ConfigError that read throws is wrapped
+    // with the element clause and the outer config's path like any other
+    // walk failure, never re-thrown bare.
+    expect(r.stderr).toContain(
+      `invalid themeguard.config.json at ${join(dir, "themeguard.config.json")} — element 1 of "shared": "sheets" could not be read — invalid themeguard.config.json at ${join(dir, "sheets", "sub", "themeguard.config.json")} — not valid JSON`,
+    );
+  });
+
   it("parses an absent key as undefined and an empty array as present", () => {
     expect(parseConfigDocument("{}", "c.json").shared).toBeUndefined();
     expect(parseConfigDocument(`{"shared": []}`, "c.json").shared).toEqual([]);
