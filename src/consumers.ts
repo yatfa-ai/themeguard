@@ -22,15 +22,20 @@
  * directories not followed — over the extensions in {@link CONSUMER_EXTENSIONS}
  * (`.css` among them, so a directory of page sheets credits the tokens they
  * `var()` without naming each file).
- * A path that does not exist or cannot be read is a {@link ConfigError}
+ * A path that does not exist or cannot be read is a `ConfigError`
  * naming the element, never a silent skip: a consumer the tool could not read
  * is a user who believes tokens were credited when they were not.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
-import { ConfigError } from "./config.js";
+import { relative, sep } from "node:path";
 import { consumerWrapperEvidence } from "./rgb-wrapper.js";
+import {
+  elementBase,
+  elementUnreadableError,
+  readPathElements,
+  readSourceFiles,
+  walkExtensions,
+} from "./elements.js";
 
 /** The extensions a DIRECTORY element is walked for (a named file is read whatever it is called). */
 export const CONSUMER_EXTENSIONS: readonly string[] = [
@@ -75,94 +80,38 @@ export function consumerNames(text: string): string[] {
   return [...names].sort();
 }
 
-const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-function walk(dir: string, out: Set<string>): void {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
-      walk(path, out);
-    } else if (CONSUMER_EXTENSIONS.some((ext) => entry.name.toLowerCase().endsWith(ext))) {
-      let regular = entry.isFile();
-      if (!regular && entry.isSymbolicLink()) {
-        try {
-          regular = statSync(path).isFile();
-        } catch {
-          regular = false;
-        }
-      }
-      if (regular) out.add(path);
-    }
-  }
-}
-
 /**
  * Read the config's `consumers` elements. `configPath` is the discovered
  * config file; its directory is the base every element resolves against.
- * Throws {@link ConfigError} naming the element for a missing or unreadable
+ * Throws `ConfigError` naming the element for a missing or unreadable
  * path; the files come back sorted, each once however many elements reach it.
+ *
+ * The element loop is the shared skeleton ({@link readPathElements}); this
+ * key's divergences are: the walk over {@link CONSUMER_EXTENSIONS}, no
+ * `exclude` pruning (today's behavior — a `consumers` directory is walked in
+ * full), an empty walk allowed, the named-file read deferred to the source
+ * loop (a read failure names the FILE), and the per-file output below.
  */
 export function readConsumers(
   configPath: string,
   elements: readonly string[],
 ): readonly ConsumerSource[] {
-  const base = resolve(configPath, "..");
-  const files = new Set<string>();
-  const named = new Map<string, string>(); // file → the first element that reached it
-  elements.forEach((element, index) => {
-    const where = `element ${index + 1} of "consumers": ${JSON.stringify(element)}`;
-    const target = resolve(base, element);
-    let isDir: boolean;
-    try {
-      isDir = statSync(target).isDirectory();
-    } catch (error) {
-      const missing = (error as { code?: string }).code === "ENOENT";
-      throw new ConfigError(
-        configPath,
-        missing
-          ? `${where} does not exist — a path relative to this config's directory, naming a file or a directory`
-          : `${where} could not be read — ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    try {
-      const reached = new Set<string>();
-      if (isDir) walk(target, reached);
-      else reached.add(target);
-      for (const file of reached) {
-        files.add(file);
-        if (!named.has(file)) named.set(file, where);
-      }
-    } catch (error) {
-      throw new ConfigError(
-        configPath,
-        `${where} could not be read — ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+  const base = elementBase(configPath);
+  const { files, named } = readPathElements(configPath, "consumers", elements, {
+    elementNames: "naming a file or a directory",
+    walk: walkExtensions(CONSUMER_EXTENSIONS),
+    prune: (files) => files,
+    readNamedInLoop: false,
+    unreadable: (where, error) => elementUnreadableError(configPath, where, error),
   });
-
-  const sources: ConsumerSource[] = [];
-  for (const file of [...files].sort(byPath)) {
-    let text: string;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch (error) {
-      throw new ConfigError(
-        configPath,
-        `${named.get(file) as string} could not be read (${relative(base, file).split(sep).join("/")}) — ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
+  return readSourceFiles(configPath, base, files, named, (file, text) => {
     const evidence = consumerWrapperEvidence(text);
-    sources.push({
+    return {
       path: relative(base, file).split(sep).join("/"),
       names: consumerNames(text),
       rgbWrapped: evidence.rgbWrapped,
       nonRgbUses: evidence.nonRgbUses,
-    });
-  }
-  sources.sort((a, b) => byPath(a.path, b.path));
-  return sources;
+    };
+  });
 }
 
