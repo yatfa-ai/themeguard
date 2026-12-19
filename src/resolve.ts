@@ -94,6 +94,7 @@ import {
   type Scope,
   type Stylesheet,
 } from "./parse.js";
+import { byPath } from "./elements.js";
 
 /** The base scope. Every theme falls back to it. */
 export const ROOT_THEME = "root";
@@ -1111,7 +1112,7 @@ export function resolveStylesheet(
     absences,
     stylesheet: sheet,
     registeredTokens: [...registered.entries()]
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .sort(([a], [b]) => byPath(a, b))
       .map(([name, reg]) => ({
         name,
         value: reg.value,
