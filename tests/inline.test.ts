@@ -265,6 +265,123 @@ describe("inline: what credits nothing", () => {
   });
 });
 
+describe("inline: framework spellings (Svelte directive, Vue :style keys, Astro define:vars)", () => {
+  it("credits a Svelte style directive, with and without a modifier", () => {
+    expect(inlineStyleNames(`<div style:--ink={c} class="a">hi</div>`)).toEqual(["--ink"]);
+    expect(inlineStyleNames(`<div style:--a={x} style:--b|important={y}></div>`)).toEqual(["--a", "--b"]);
+    expect(inlineStyleNames(`<div style:--a />`)).toEqual(["--a"]);
+    expect(inlineStyleNames(`<div style:--a>x</div>`)).toEqual(["--a"]);
+  });
+
+  it("credits quoted keys of a Vue :style / v-bind:style binding, object and array forms", () => {
+    expect(inlineStyleNames(`<div :style="{ '--tone': tone }">`)).toEqual(["--tone"]);
+    expect(inlineStyleNames(`<div :style="{ '--a': a, '--b': b }">`)).toEqual(["--a", "--b"]);
+    expect(inlineStyleNames(`<div :style="[{ '--a': a }, { '--b': b }]">`)).toEqual(["--a", "--b"]);
+    expect(inlineStyleNames(`<div v-bind:style='{ "--a": a }'>`)).toEqual(["--a"]);
+    expect(inlineStyleNames("<div :style='{ `--a`: a }'>")).toEqual(["--a"]);
+    // Each name once, sorted.
+    expect(inlineStyleNames(`<i :style="{ '--b': 1, '--a': 2 }"></i><i :style="{ '--a': 3 }"></i>`)).toEqual(["--a", "--b"]);
+  });
+
+  it("credits an Astro <style define:vars> literal's keys verbatim", () => {
+    expect(inlineStyleNames(`<style define:vars={{ ink }}>.c { color: var(--ink); }</style>`)).toEqual(["--ink"]);
+    expect(
+      inlineStyleNames(`<style define:vars={{ ink, accent: pick(), 'ink-2': z }}>.c {}</style>`),
+    ).toEqual(["--accent", "--ink", "--ink-2"]);
+    // No kebab-casing.
+    expect(inlineStyleNames(`<style define:vars={{ inkColor }}></style>`)).toEqual(["--inkColor"]);
+    // define:vars among other attributes, values with nested braces and strings.
+    expect(
+      inlineStyleNames(`<style lang="css" define:vars={{ a: { b: 1 }, c: "x,}" , d }} is:global>`),
+    ).toEqual(["--a", "--c", "--d"]);
+  });
+
+  it("the silence arms credit nothing", () => {
+    for (const text of [
+      `<div style:color={c}></div>`,
+      `<div data-style:--x={c}></div>`,
+      `<div :style="{ color: '--x' }">`,
+      `<div :style="{ color: cond ? '--x' : 'red' }">`,
+      `<div :style="'--x'">`,
+      `<div :style="{ a: '--x' }">`,
+      `<div style="{ '--x': 1 }"></div>`,
+      `<div data-style="{ '--x': 1 }"></div>`,
+      `<style define:vars={vars}></style>`,
+      `<script define:vars={{ ink }}></script>`,
+      `<div define:vars={{ ink }}></div>`,
+      `el.getPropertyValue('--x')`,
+    ]) {
+      expect(inlineStyleNames(text), text).toEqual([]);
+    }
+  });
+
+  it("under-credits an ambiguous define:vars: spread, computed key, unbalanced braces", () => {
+    expect(inlineStyleNames(`<style define:vars={{ ...rest }}></style>`)).toEqual([]);
+    expect(inlineStyleNames(`<style define:vars={{ [k]: v, ink }}></style>`)).toEqual(["--ink"]);
+    expect(inlineStyleNames(`<style define:vars={{ ink, ...rest, accent: 1 }}></style>`)).toEqual(["--accent", "--ink"]);
+    expect(inlineStyleNames(`<style define:vars={{ ink, accent: pick(`)).toEqual(["--ink"]);
+    expect(inlineStyleNames(`<style define:vars={{ ink `)).toEqual([]);
+    expect(inlineStyleNames(`<style define:vars={{ 'a`)).toEqual([]);
+    expect(inlineStyleNames(`<style define:vars={{ method() { return 1 }, ok }}></style>`)).toEqual(["--ok"]);
+    // A value never mints a name.
+    expect(inlineStyleNames(`<style define:vars={{ a: b }}></style>`)).toEqual(["--a"]);
+    expect(inlineStyleNames(`<style define:vars={{ a: '--v' }}></style>`)).toEqual(["--a"]);
+  });
+
+  it("the existing anchors credit exactly as before", () => {
+    expect(inlineStyleNames(`<i style="--cols: 3"></i>`)).toEqual(["--cols"]);
+    expect(inlineStyleNames(`t.style.setProperty('--ink', v)`)).toEqual(["--ink"]);
+  });
+});
+
+describe("inline: the framework spellings through the report", () => {
+  const cases: [string, string, string][] = [
+    ["S.svelte", `<div style:--ink={c} class="a">hi</div>\n<style>\n.a { color: var(--ink); }\n</style>\n`, "--ink"],
+    ["V.vue", `<template><div :style="{ '--tone': tone }" class="b">x</div></template>\n<style>\n.b { color: var(--tone); }\n</style>\n`, "--tone"],
+    ["A.astro", `<div class="c">x</div>\n<style define:vars={{ ink }}>\n.c { color: var(--ink); }\n</style>\n`, "--ink"],
+  ];
+  for (const [name, text, token] of cases) {
+    it(`${name} alone audits clean zero-config, and the config path agrees`, () => {
+      const dir = mkdtempSync(join(tmpdir(), "themeguard-inline-fw-"));
+      roots.push(dir);
+      writeFileSync(join(dir, name), text, "utf8");
+      const r = run(join(dir, name));
+      expect(r.code).toBe(0);
+      expect(r.stdout).toContain("unresolved-reference (0)");
+      expect(r.stdout).toContain("inline (1 file, 1 distinct name credited)");
+      expect(json(join(dir, name)).inline.names).toEqual([token]);
+      // Naming the same file under `inline` is the same surface: one row, same names.
+      writeFileSync(join(dir, "themeguard.config.json"), JSON.stringify({ inline: [name] }), "utf8");
+      const both = json(join(dir, name)).inline;
+      expect(both.files).toHaveLength(1);
+      expect(both.names).toEqual([token]);
+    });
+  }
+
+  it("a sheet declaration of the same name wins: no value analysis moves", () => {
+    const dir = mkdtempSync(join(tmpdir(), "themeguard-inline-fw-"));
+    roots.push(dir);
+    const vue = `<template><i :style="{ '--tone': t }" class="b"></i></template>\n<style>\n:root { --tone: #111111; }\n.b { color: var(--tone); }\n</style>\n`;
+    const bare = vue.replace(`<template><i :style="{ '--tone': t }" class="b"></i></template>`, `<template><i class="b"></i></template>`);
+    writeFileSync(join(dir, "V.vue"), vue, "utf8");
+    writeFileSync(join(dir, "W.vue"), bare, "utf8");
+    const withCredit = json(join(dir, "V.vue"));
+    const without = json(join(dir, "W.vue"));
+    delete withCredit.inline;
+    withCredit.path = without.path;
+    expect(withCredit).toEqual(without);
+  });
+
+  it("a host with none of the new spellings prints no inline key", () => {
+    const dir = mkdtempSync(join(tmpdir(), "themeguard-inline-fw-"));
+    roots.push(dir);
+    writeFileSync(join(dir, "N.svelte"), `<div style:color={c}></div>\n<style>\n.a { color: var(--ghost); }\n</style>\n`, "utf8");
+    const report = json(join(dir, "N.svelte"));
+    expect(report.inline).toBeUndefined();
+    expect(run(join(dir, "N.svelte")).stdout).not.toContain("\ninline (");
+  });
+});
+
 describe("inline: paths", () => {
   it("reads a named file whatever it is called, walks a directory over the inline extensions, and honours exclude", () => {
     const dir = mkdtempSync(join(tmpdir(), "themeguard-inline-paths-"));
@@ -449,6 +566,10 @@ describe("inline: the read is loose at the text level, on purpose", () => {
       readme.indexOf("### Sheets a layout loads together — `shared`"),
     );
     expect(readme).toContain("inside a comment credits");
+    // The anchors list names the three framework spellings beside the two literal ones.
+    expect(readme).toContain("credited from exactly five anchors");
+    expect(readme).toContain("style:--name");
+    expect(readme).toContain("define:vars");
     // The superseded limitation sentence now points at the key instead of contradicting it.
     expect(readme).not.toContain("inline `style=\"--x: …\"` setters are invisible");
     expect(readme).toContain("`inline`](#the-pages-own-inline-style-surface--inline) key's question, not this one's");

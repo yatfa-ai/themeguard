@@ -158,7 +158,7 @@ notice on stderr says so — and a host file with no CSS `<style>` block at all 
 preprocessor blocks) exits 2 with a named diagnostic rather than a green "No findings.". A directory
 argument discovers `.vue`, `.svelte` and `.astro` components too (see [Directories](#directories--themeguard-dir));
 `.html`/`.htm` stay named-only. The page's own inline setters are credited too, zero-config: the entry's
-`style="--x: …"` attributes and `setProperty` calls — the same two anchors the
+`style="--x: …"` attributes, `setProperty` calls and the framework spellings — the same anchors the
 [`inline`](#the-pages-own-inline-style-surface--inline) key credits — are read from the page's raw text, so a page
 that establishes its own tokens needs no config to say so. A host file reached by `@import` is not credited: the
 entry frame is the credit's only scope, the key's own convention.
@@ -1327,12 +1327,13 @@ with the stylesheet discovery's rules (`node_modules`, dot-directories and symli
 `.html .htm .erb .js .mjs`, with the config's `exclude` honoured.
 
 Naming a `.vue`, `.svelte`, `.astro`, `.html` or `.htm` file on the command line needs none of this: the entry's
-own markup is credited zero-config with the same two anchors, as one more file in the same section. A config
+own markup is credited zero-config with the same anchors, as one more file in the same section. A config
 element naming the entry file is the same surface — one row, the union of names. A host file reached by `@import`
 is not credited (the entry frame is the credit's only scope, the key's own convention).
 
 The files are read as TEXT — the `consumers` house style: no HTML parser, no JS parser, no AST. Names are
-credited from exactly two anchors:
+credited from exactly five anchors — two written literally by markup and JS, three the `.svelte`, `.vue` and
+`.astro` host files use:
 
 - **Style-attribute values.** Every `style="…"` / `style='…'` attribute (an attribute spelling — `data-style`
   does not match), and every `--name:` head inside the captured value. The colon is the declaration bar: a USE
@@ -1342,6 +1343,16 @@ credited from exactly two anchors:
 - **`setProperty` literals.** The literal `--`-named FIRST argument of a `setProperty(` call. A variable first
   argument mints nothing, and a `--x` literal anywhere but first-argument position (a `getPropertyValue('--x')`
   read, a second-argument mention) establishes nothing.
+- **Svelte style directives.** `style:--name={…}` as an attribute, followed by `=`, a `|modifier` (`style:--a|important={y}`),
+  whitespace, `/` or `>`. A non-custom directive (`style:color={c}`) and `data-style:--x` credit nothing.
+- **Vue `:style` object keys.** Inside the value of a `:style` / `v-bind:style` attribute, a quoted key (`'--tone'`,
+  `"--tone"` or a backtick-quoted one) right after `{` or `,` and followed by a colon — object and array forms
+  (`:style="[{ '--a': a }, { '--b': b }]"`) alike. A quoted `--x` that is a value (`{ color: '--x' }`) or has no
+  following colon credits nothing.
+- **Astro `define:vars`.** On a `<style …>` opening tag, the keys of the literal object: `define:vars={{ ink }}`,
+  `{{ ink: expr }}` or `{{ 'ink-2': expr }}`. Each key credits `--<key>` verbatim — no kebab-casing, so `inkColor`
+  is `--inkColor`. A non-literal argument (`define:vars={vars}`), `define:vars` on a `<script>` tag, and any
+  ambiguous entry (a spread, a computed key, an entry the text ends inside) credit nothing for that entry.
 
 A credited name enters the audited stylesheet's resolution context as a declaration whose value is OPAQUE — the
 state an `env()` value already sits in — so `var()` references to it resolve, and nothing else: it is
