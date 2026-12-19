@@ -49,6 +49,7 @@ import {
   type ResolvedStylesheet,
   type TokenOrigin,
 } from "../resolve.js";
+import { byPath } from "../elements.js";
 
 /** One `non-color` token whose value is colour-valued syntax the parser does not read. */
 export interface UnreadColor {
@@ -227,7 +228,7 @@ export function unreadColorsReport(resolved: ResolvedStylesheet): readonly Unrea
         ...(reg.importOrigin !== undefined ? { importOrigin: reg.importOrigin } : {}),
       });
     }
-    themeRows.sort((a, b) => (a.token < b.token ? -1 : a.token > b.token ? 1 : 0));
+    themeRows.sort((a, b) => byPath(a.token, b.token));
     rows.push(...themeRows);
   }
   return rows;

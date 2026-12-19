@@ -150,6 +150,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { CONFIG_FILENAME, ConfigError, LoaderRefusalError } from "./config.js";
 import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
+import { byPath } from "./elements.js";
 import { inlineStyleNames } from "./inline.js";
 import { DirectiveError, scanIgnoreDirectives, type IgnoreDirective } from "./directives.js";
 import {
@@ -634,7 +635,7 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
       registrations.unshift(...sharedRegistrations);
       if (files.length > 0) {
         sharedContext = {
-          files: files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+          files: files.sort((a, b) => byPath(a.path, b.path)),
           names: allNames.size,
           origins: [...origins].sort(),
         };
@@ -678,7 +679,7 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
           for (const name of file.names) allNames.add(name);
         }
         // Sorted like the report spells them, whatever order the caller carried.
-        const files = sources.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+        const files = sources.sort((a, b) => byPath(a.path, b.path));
         inlineContext = { files, names: [...allNames].sort() };
       }
     }
