@@ -14,6 +14,13 @@
  * page itself declares the name, outside any stylesheet, where no CSS read can
  * see it. The key lets the user NAME those files.
  *
+ * A host ENTRY's own markup is credited too, ZERO-CONFIG, with the same two
+ * anchors: `loadStylesheet` keeps the entry's raw text aside before its
+ * `<style>` extraction blanks it and runs {@link inlineStyleNames} on it
+ * directly — no config needed, and not through {@link readInline} (that read
+ * is the config path: gated on the document's `inline` key, config-relative
+ * paths). See `src/load.ts`.
+ *
  * ── Text, not a parser ─────────────────────────────────────────────────────
  * An inline file is read as TEXT, the `consumers` house style. There is no
  * HTML parser, no JS parser, no AST: names are credited from exactly two

@@ -241,13 +241,16 @@ export interface AuditReport {
    */
   readonly shared?: SharedReport;
   /**
-   * The page's own inline style surfaces the config's `inline` key contributed:
-   * each file read (sorted) and the distinct names its `style="…"` attributes
+   * The page's own inline style surfaces credited into this audit — the
+   * config's `inline` key's files, and, when the entry is a host file, the
+   * entry's own markup (`loadStylesheet` reads it from the raw text the
+   * extraction blanks): each file read (sorted) and the distinct names its
+   * `style="…"` attributes
    * and `setProperty` literals establish, plus the distinct union over every
-   * file. ABSENT (not empty) unless the loader read at least one inline file —
-   * a config without the key is byte-identical to before the key existed.
-   * Appended after `shared`, so no existing key moves in the insertion order
-   * `--json` preserves.
+   * file. ABSENT (not empty) unless the loader read at least one inline
+   * surface — a config without the key, and a non-host entry, is byte-identical
+   * to before the credit existed. Appended after `shared`, so no existing key
+   * moves in the insertion order `--json` preserves.
    */
   readonly inline?: InlineReport;
 }

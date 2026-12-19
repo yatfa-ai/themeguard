@@ -157,7 +157,11 @@ reads the followed file as inside that `@media`, and a file it imports in turn i
 notice on stderr says so — and a host file with no CSS `<style>` block at all (none, or only
 preprocessor blocks) exits 2 with a named diagnostic rather than a green "No findings.". A directory
 argument discovers `.vue`, `.svelte` and `.astro` components too (see [Directories](#directories--themeguard-dir));
-`.html`/`.htm` stay named-only.
+`.html`/`.htm` stay named-only. The page's own inline setters are credited too, zero-config: the entry's
+`style="--x: …"` attributes and `setProperty` calls — the same two anchors the
+[`inline`](#the-pages-own-inline-style-surface--inline) key credits — are read from the page's raw text, so a page
+that establishes its own tokens needs no config to say so. A host file reached by `@import` is not credited: the
+entry frame is the credit's only scope, the key's own convention.
 
 The base scope is the document element. `:root` names the `html` element with class-level
 specificity, and a palette spelled on the element itself is the same base scope: `html { … }`,
@@ -507,7 +511,8 @@ CSS-defined semantics, and along it the audit reads one document — see
 in the config: a layout that links a token sheet beside every page sheet, with no `@import` between them, says so
 through [`shared`](#sheets-a-layout-loads-together--shared), and a name the page itself establishes in its markup
 or JS — an inline `style="--cols: …"` attribute, a `setProperty('--mx', …)` call — says so through
-[`inline`](#the-pages-own-inline-style-surface--inline).
+[`inline`](#the-pages-own-inline-style-surface--inline) (or, when the page itself is the named host entry,
+through nothing: its own markup is credited).
 
 ## Install
 
@@ -1321,6 +1326,11 @@ Each element is a file or a directory, relative to the config's directory (the b
 with the stylesheet discovery's rules (`node_modules`, dot-directories and symlinked directories skipped) over
 `.html .htm .erb .js .mjs`, with the config's `exclude` honoured.
 
+Naming a `.vue`, `.svelte`, `.astro`, `.html` or `.htm` file on the command line needs none of this: the entry's
+own markup is credited zero-config with the same two anchors, as one more file in the same section. A config
+element naming the entry file is the same surface — one row, the union of names. A host file reached by `@import`
+is not credited (the entry frame is the credit's only scope, the key's own convention).
+
 The files are read as TEXT — the `consumers` house style: no HTML parser, no JS parser, no AST. Names are
 credited from exactly two anchors:
 
@@ -1350,8 +1360,8 @@ or cannot be read, and a directory whose walk matches no file each exit `2` nami
 
 The report gains an `inline` section after `coverage`, `consumers` and `shared` — each file read (sorted) with
 the distinct names it credits, and the distinct union over all of them — and `--json` an additive `inline` key
-(`{files: [{path, names}], names}`), last in the object. Without the key neither exists, and the report and
-exit code are byte-identical to before.
+(`{files: [{path, names}], names}`), last in the object. Without the key — and without a host entry whose own
+markup establishes a name — neither exists, and the report and exit code are byte-identical to before.
 
 ### Keeping build output and vendored CSS out of a directory run — `exclude`
 
@@ -1763,7 +1773,7 @@ facts and passes no judgement, the upper one judges those facts and nothing else
 | `src/config.ts` | `themeguard.config.json` — optional, discovered at or above the stylesheet (nearest ancestor wins; a config beside the stylesheet is the first hop). Parses and validates the `suppress` entries (strictly: an unhonourable config is an error naming the entry, never a silent skip) and the `suppress-rule` policy — an array of rule ids to turn off whole, validated against the same rule-id list the entries' `rule` field names, an unknown id an error naming the element — into the structured declarations `audit()` filters a finished report by. Also validates the shape of the `consumers` and `exclude` keys. |
 | `src/consumers.ts` | `readConsumers` — reads the files the config's `consumers` key names (files, or directories walked like stylesheet discovery) as text and returns the distinct `var(--name` names each uses, which `audit()` counts as uses for `dead-token` only; a missing or unreadable path is a `ConfigError` naming the element. |
 | `src/shared.ts` | `readShared` — resolves the config's `shared` key (files, or directories walked for `*.css` with stylesheet discovery's rules and the config's `exclude`) into the co-loaded sheets `loadStylesheet` splices in as read-only context; a missing or unreadable path, or a directory with no `*.css`, is a `ConfigError` naming the element. |
-| `src/inline.ts` | `readInline` — resolves the config's `inline` key (files, or directories walked for `.html .htm .erb .js .mjs` with stylesheet discovery's rules and the config's `exclude`) into the page's own files whose inline style surfaces establish declaration names, read as TEXT: every `--name:` head inside a `style="…"` attribute value and every literal `--`-named first argument of a `setProperty(` call credits `--name` as a declaration whose value is opaque — references to it resolve, no value analysis reads it; a missing or unreadable path, or a directory whose walk matches no file, is a `ConfigError` naming the element. |
+| `src/inline.ts` | `readInline` — resolves the config's `inline` key (files, or directories walked for `.html .htm .erb .js .mjs` with stylesheet discovery's rules and the config's `exclude`) into the page's own files whose inline style surfaces establish declaration names, read as TEXT: every `--name:` head inside a `style="…"` attribute value and every literal `--`-named first argument of a `setProperty(` call credits `--name` as a declaration whose value is opaque — references to it resolve, no value analysis reads it; a missing or unreadable path, or a directory whose walk matches no file, is a `ConfigError` naming the element. The same anchors credit a host ENTRY's own markup zero-config — `loadStylesheet` keeps the entry's raw text aside before its `<style>` extraction and reads it through `inlineStyleNames` (`src/load.ts`), no config and no `readInline`. |
 | `src/rules/` | One module per question. Each docstring carries its judgement heuristics and, more usefully, what it deliberately does **not** report. `rules/coverage.ts` also carries the coverage inventory itself (its population includes `@property` registrations) — the facts rule 4 is measured over, printed by the CLI as an informational section and never an exit code. `rules/finding.ts` carries the shared citation the clauses are built from — `citeSite` for one site and `citeSiteList` for a list, which `positionClause` is now the `Declared at …` frame around, so a sibling clause needing the same file-aware spelling reads it rather than re-deriving it. It also declares `THEMELESS_RULES` — the five rules that report `theme: null` by construction, the stance the unmatched section's dead-theme-scope diagnosis reads rather than inferring from one run's findings. |
 | `src/cli.ts` | The command. I/O and presentation over `audit()` — no rule, no heuristic and no judgement of its own. Two renderers over the same report: the default prose, and `--json`'s NDJSON projection, which serializes the report verbatim for a pipeline caller. |
 

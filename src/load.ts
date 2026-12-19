@@ -150,6 +150,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { CONFIG_FILENAME, ConfigError, LoaderRefusalError } from "./config.js";
 import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
+import { inlineStyleNames } from "./inline.js";
 import { DirectiveError, scanIgnoreDirectives, type IgnoreDirective } from "./directives.js";
 import {
   descendantPaletteThemes,
@@ -213,8 +214,12 @@ export interface LoadOptions {
    * the entry sheet as read-only CONTEXT ({@link Stylesheet.inline}): each
    * credited name enters the resolver as a declaration whose value is opaque,
    * so `var()` references to it resolve, and nothing else reads it — the files
-   * themselves are never parsed, never spliced, and never audited. Absent or
-   * empty is the byte-identical behaviour the loader has always had.
+   * themselves are never parsed, never spliced, and never audited. Beside
+   * these, a HOST entry credits its own markup with the same anchors
+   * zero-config (no option needed — the entry's own text is the surface);
+   * these options name only the files a config listed. Absent or empty is the
+   * byte-identical behaviour the loader has always had — except for that
+   * entry credit, which rides on no option at all.
    */
   readonly inline?: readonly { readonly path: string; readonly names: readonly string[] }[];
   /**
@@ -442,6 +447,13 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
 
   const load = (filePath: string, ambient: PaletteCondition | null = null): Stylesheet => {
     let text = readFileSync(filePath, "utf8");
+    // A host ENTRY's own inline surfaces — its `style="--x: …"` attributes and
+    // its `setProperty` calls — sit outside the `<style>` bodies the extraction
+    // below keeps, so the raw text is kept aside before the replacement and the
+    // entry frame's inline assembly reads them from it. Only the entry: a host
+    // reached by `@import` is context, never the subject (the `inline` key's
+    // own convention), so its setters stay invisible there.
+    const entryRawText = filePath === entryAbsolute && isHostFile(filePath) ? text : undefined;
     if (sharedOrigins !== null) sharedOrigins.add(relative(entryDir, filePath));
     if (isHostFile(filePath)) {
       // A markup host: audit only its CSS `<style>` bodies, in place, so the
@@ -629,21 +641,46 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
       }
     }
 
-    // The `inline` surfaces, entry frame only: the page's own files whose
-    // inline style establishes declaration names. Already read (as text) and
-    // name-extracted by the CLI's `readInline`; the loader only aggregates the
-    // distinct names and carries the context on the sheet, for the resolver's
-    // walk and rule 5's lookup to read. The files are never parsed as CSS and
-    // never splice scopes: a credited name is a NAME, never a declaration.
+    // The `inline` surfaces, entry frame only: the page's own surfaces whose
+    // inline style establishes declaration names — the config's `inline`
+    // files, already read (as text) and name-extracted by the CLI's
+    // `readInline`, and, when the ENTRY is a host file, the entry's own
+    // markup: its `style="--x: …"` attributes and `setProperty` calls sit
+    // outside the `<style>` bodies the extraction keeps, so their names are
+    // read from the raw text kept aside above via {@link inlineStyleNames}
+    // (directly, not through `readInline` — that is the config path: gated on
+    // document config, config-relative paths, and a narrower extension walk).
+    // Zero-config: naming the file on the command line credits it with the
+    // same two anchors the key credits. A config element naming the entry file
+    // is the SAME surface — one row, the union of names (deduped, sorted),
+    // listed the way the report's header names the entry. The surfaces are
+    // never parsed as CSS and never splice scopes: a credited name is a NAME,
+    // never a declaration.
     let inlineContext: InlineContext | undefined;
-    if (filePath === entryAbsolute && (options?.inline?.length ?? 0) > 0) {
-      const allNames = new Set<string>();
-      for (const file of options?.inline ?? []) {
-        for (const name of file.names) allNames.add(name);
+    if (filePath === entryAbsolute) {
+      const sources: { path: string; names: readonly string[] }[] = [...(options?.inline ?? [])];
+      const entryNames = entryRawText !== undefined ? inlineStyleNames(entryRawText) : [];
+      if (entryNames.length > 0) {
+        const configDir = dirname(options?.configPath ?? join(entryDir, CONFIG_FILENAME));
+        const at = sources.findIndex((f) => resolve(configDir, f.path) === entryAbsolute);
+        if (at >= 0) {
+          sources[at] = {
+            path: entryPath,
+            names: [...new Set([...sources[at].names, ...entryNames])].sort(),
+          };
+        } else {
+          sources.push({ path: entryPath, names: entryNames });
+        }
       }
-      // Sorted like the report spells them, whatever order the caller carried.
-      const files = [...(options?.inline ?? [])].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-      inlineContext = { files, names: [...allNames].sort() };
+      if (sources.length > 0) {
+        const allNames = new Set<string>();
+        for (const file of sources) {
+          for (const name of file.names) allNames.add(name);
+        }
+        // Sorted like the report spells them, whatever order the caller carried.
+        const files = sources.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+        inlineContext = { files, names: [...allNames].sort() };
+      }
     }
 
     scopes.push(...sheet.scopes);
