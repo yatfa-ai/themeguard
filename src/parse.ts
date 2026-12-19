@@ -1760,6 +1760,45 @@ function themeAtRuleKind(raw: string): "theme-inline" | "palette" | null {
   return options.some((o) => o.toLowerCase() === "inline") ? "theme-inline" : "palette";
 }
 
+/**
+ * The theme a daisyUI theme-controller selector names, or `null` when the
+ * selector is not that one spelling.
+ *
+ * daisyUI 4 and 5 write a theme that is selected by a radio/checkbox as
+ * `:root:has(input.theme-controller[value=dark]:checked)` — in v5 as a list
+ * sibling of `[data-theme=dark]`, in v4 as a twin block. The `:checked`
+ * controller's `value` IS the theme name, the same fact `[data-theme=dark]`
+ * states, so it is read as that theme. The reading is deliberately narrow: a
+ * `:root:has(…)` whose single compound argument is one element (any tag name
+ * or none) carrying the class `theme-controller` and ONE `[value=X]`
+ * attribute, followed by `:checked`. Every other `:root` state spelling
+ * (`:root:has(#dark:checked)`, `:root:has(.toggle[value=dark]:checked)`, a
+ * controller with no `[value]`, …) is not this and keeps the `:root`-state
+ * refusal. The value is returned as written, exactly as `[data-theme=…]`
+ * returns it.
+ */
+function themeControllerTheme(compound: string): string | null {
+  const text = compound.trim();
+  if (!/^:root:has\s*\(/i.test(text)) return null;
+  const paren = text.indexOf("(");
+  if (closingParen(text, paren) !== text.length - 1) return null;
+  const inner = text.slice(paren + 1, -1).trim();
+  const checked = inner.match(/^(.*?)\s*:checked$/i);
+  if (!checked) return null;
+  const subject = checked[1] as string;
+  const attribute = attributeTokenRegex("value", false, ["value"]);
+  const m = subject.match(attribute);
+  if (!m) return null;
+  const remainder = subject.replace(m[0], "\u0000");
+  const tag = "(?:[A-Za-z][\\w-]*)?";
+  const shape = new RegExp(
+    `^${tag}(?:\\.theme-controller\\u0000|\\u0000\\.theme-controller)$`,
+  );
+  if (!shape.test(remainder)) return null;
+  const name = (m[1] as string).trim();
+  return name === "" ? null : name;
+}
+
 function classifyOne(
   selector: string,
   recognition: Recognition,
@@ -1776,6 +1815,10 @@ function classifyOne(
   const compounds = splitCombinators(raw);
   // A combinator means the subject is not the scope but something within it.
   if (compounds.length !== 1) return [];
+
+  // daisyUI's theme-controller spelling is the theme its `value` names.
+  const controllerTheme = themeControllerTheme(compounds[0]);
+  if (controllerTheme !== null) return [{ kind: "theme", theme: controllerTheme, matched: raw }];
 
   // The bare-element test reads the compound BEFORE negations are stripped (so
   // `html:not(.dark)` cannot masquerade as `html`) and with string contents
@@ -1951,12 +1994,23 @@ function classifySelectors(
   // so under it those shapes keep today's reading.
   const colourScheme = scheme === "dark" || scheme === "light" ? scheme : null;
   const matched: { kind: ScopeKind; theme: string | null; matchedSelector: string; baseRank?: number }[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
+  // Keys whose entry was filed by a daisyUI theme-controller member: a list
+  // sibling that writes the same theme as a plain attribute/class selector
+  // takes over the entry, so the report names that spelling (the one the
+  // sheet would carry without the controller twin) rather than the twin.
+  const fromController = new Set<string>();
   for (const selector of selectors) {
+    const controller = themeControllerTheme(selector) !== null;
     for (const { kind, theme, matched: matchedSelector, baseRank } of classifyOne(selector, recognition, solo, null, colourScheme)) {
       const key = `${kind}\u0000${theme ?? ""}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const at = seen.get(key);
+      if (at !== undefined) {
+        if (!controller && fromController.delete(key)) matched[at] = { kind, theme, matchedSelector, baseRank };
+        continue;
+      }
+      seen.set(key, matched.length);
+      if (controller) fromController.add(key);
       matched.push({ kind, theme, matchedSelector, baseRank });
     }
   }
