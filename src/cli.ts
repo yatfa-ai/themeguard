@@ -1798,10 +1798,13 @@ export function formatReport(
   }
 
   // The inline section, on the shared section's footing: printed ONLY when the
-  // loader read at least one inline file (an absent key leaves every line of
-  // the report as it always was), counted like the sections around it, and
-  // never an exit code — it is the account of what the page's own files
-  // credited into the resolution context.
+  // loader carried at least one inline surface — a config `inline` file, or a
+  // host entry's own markup credited zero-config (an absent context leaves
+  // every line of the report as it always was) — counted like the sections
+  // around it, and never an exit code — it is the account of what the page's
+  // own surfaces credited into the resolution context, listed the way the
+  // header above names the entry, so a reader who sees a finding dropped can
+  // see WHY.
   if (report.inline !== undefined) {
     const { files, names } = report.inline;
     lines.push(

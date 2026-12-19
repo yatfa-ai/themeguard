@@ -632,7 +632,8 @@ export function resolveStylesheet(
   // SUBSTITUTED, so rules 1 and 3 see the colour the browser would use.
   const registered = registeredInitialValues(sheet.registrations);
 
-  // The page's own inline style surfaces (`inline` key): the credited names
+  // The page's own inline style surfaces (the `inline` key's files, and a
+  // host entry's own markup credited zero-config): the credited names
   // resolve as declarations whose value is OPAQUE — a state the resolver
   // already reads (an `env()` value classifies `non-color`, joins no collision
   // group and lists in no unread-colours row). The value is deliberately

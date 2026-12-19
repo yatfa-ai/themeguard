@@ -496,12 +496,15 @@ export interface Stylesheet {
    */
   readonly shared?: SharedContext;
   /**
-   * The page's own inline style surfaces the config's `inline` key named, as
-   * {@link loadStylesheet} read them in — absent unless at least one file was
-   * read, so a sheet audited without the key is byte-identical to what it was
-   * before the key existed. A credited name resolves in the resolver's
-   * `var()` walk and in `unresolved-reference`'s "does this name resolve?"
-   * lookup, and nothing else reads it.
+   * The page's own inline style surfaces credited into this audit — the
+   * config's `inline` key's files, and, when the entry is a host file, the
+   * entry's own markup (`loadStylesheet` reads it from the raw text the
+   * extraction blanks) — as {@link loadStylesheet} read them in — absent
+   * unless at least one inline surface was read, so a sheet audited without
+   * the key is byte-identical to what it was before the key existed. A
+   * credited name resolves in the resolver's `var()` walk and in
+   * `unresolved-reference`'s "does this name resolve?" lookup, and nothing
+   * else reads it.
    */
   readonly inline?: InlineContext;
 }
@@ -524,7 +527,9 @@ export interface SharedContext {
 /**
  * What {@link loadStylesheet} read for the `inline` key: the page's own files
  * whose inline style surfaces establish declaration names, and the distinct
- * names each — and all together — establish. NAMES ONLY: a credited name
+ * names each — and all together — establish. A host entry's own markup is one
+ * more row, credited zero-config beside whatever the config named. NAMES ONLY:
+ * a credited name
  * enters the audited sheet's resolution context as a declaration whose value
  * is opaque (the resolver's `var()` walk reads it and resolves), and it
  * contributes nothing else — no scope is minted, so it joins no family, no

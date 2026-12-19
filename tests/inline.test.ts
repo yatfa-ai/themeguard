@@ -337,6 +337,41 @@ describe("inline: paths", () => {
   });
 });
 
+describe("inline: the entry's own credit, merged with config", () => {
+  it("credits a host entry zero-config, and a config element naming the entry is ONE row with the union", () => {
+    const dir = mkdtempSync(join(tmpdir(), "themeguard-inline-entry-"));
+    roots.push(dir);
+    writeFileSync(
+      join(dir, "page.html"),
+      `<style>.x { color: var(--a); color: var(--b); }</style>\n` +
+        `<i style="--a: 1"></i>\n` +
+        `<script>t.style.setProperty('--b','1px')</script>\n`,
+      "utf8",
+    );
+    // Zero-config: the named host entry's own markup credits, one row spelled
+    // the way the header names the entry.
+    const page = join(dir, "page.html");
+    expect(json(page).inline.files).toEqual([{ path: page, names: ["--a", "--b"] }]);
+    // A config element naming the very file is the SAME surface: one row, the
+    // union of names, no duplicate.
+    writeFileSync(join(dir, "themeguard.config.json"), JSON.stringify({ inline: ["page.html"] }), "utf8");
+    expect(json(page).inline.files).toEqual([{ path: page, names: ["--a", "--b"] }]);
+    // A config element naming ANOTHER file alongside lists both, sorted.
+    writeFileSync(join(dir, "other.js"), `style="--c: 1"`, "utf8");
+    writeFileSync(
+      join(dir, "themeguard.config.json"),
+      JSON.stringify({ inline: ["other.js", "page.html"] }),
+      "utf8",
+    );
+    const both = json(page);
+    expect(both.inline.names).toEqual(["--a", "--b", "--c"]);
+    expect(both.inline.files).toEqual([
+      { path: page, names: ["--a", "--b"] },
+      { path: "other.js", names: ["--c"] },
+    ]);
+  });
+});
+
 describe("inline: validation is consumers' discipline", () => {
   const site = (config: unknown): string => {
     const dir = mkdtempSync(join(tmpdir(), "themeguard-inline-bad-"));
