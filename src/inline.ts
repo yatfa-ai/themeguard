@@ -64,10 +64,16 @@
  * they were not.
  */
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { ConfigError } from "./config.js";
 import { excludePathsOf, type ExcludePath } from "./discover.js";
+import {
+  elementBase,
+  elementUnreadableError,
+  readPathElements,
+  readSourceFiles,
+  walkExtensions,
+} from "./elements.js";
 
 /** The extensions a DIRECTORY element is walked for (a named file is read whatever it is called). */
 export const INLINE_EXTENSIONS: readonly string[] = [".html", ".htm", ".erb", ".js", ".mjs"];
@@ -121,29 +127,6 @@ export function inlineStyleNames(text: string): string[] {
   return [...names].sort();
 }
 
-const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
-/** A directory walk's node_modules / dot-directory / symlinked-directory rules, over {@link INLINE_EXTENSIONS}. */
-function walk(dir: string, out: Set<string>): void {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
-      walk(path, out);
-    } else if (INLINE_EXTENSIONS.some((ext) => entry.name.toLowerCase().endsWith(ext))) {
-      let regular = entry.isFile();
-      if (!regular && entry.isSymbolicLink()) {
-        try {
-          regular = statSync(path).isFile();
-        } catch {
-          regular = false;
-        }
-      }
-      if (regular) out.add(path);
-    }
-  }
-}
-
 /** Whether `path` sits under (or is) an `exclude` element — the same match discovery's pruning uses. */
 function excludedBy(path: string, exclude: readonly ExcludePath[]): ExcludePath | undefined {
   const abs = resolve(path);
@@ -156,79 +139,33 @@ function excludedBy(path: string, exclude: readonly ExcludePath[]): ExcludePath 
  * {@link ConfigError} naming the element for a missing or unreadable path or
  * a directory whose walk matches no file; the files come back sorted, each
  * once however many elements reach it.
+ *
+ * The element loop is the shared skeleton ({@link readPathElements}); this
+ * key's divergences are: the walk over {@link INLINE_EXTENSIONS}, the
+ * `exclude` pruning after that walk ({@link excludedBy} — a named file is
+ * never pruned), the empty-walk refusal below — parity with `shared`'s
+ * empty-directory refusal, and a page the tool could not read from is a user
+ * who believes tokens were credited when they were not — the named-file read
+ * deferred to the source loop (a read failure names the FILE), and the
+ * per-file output below.
  */
 export function readInline(configPath: string, elements: readonly string[]): readonly InlineSource[] {
-  const base = resolve(configPath, "..");
+  const base = elementBase(configPath);
   const exclude = excludePathsOf(configPath);
-  const files = new Set<string>();
-  const named = new Map<string, string>(); // file → the first element that reached it
-  elements.forEach((element, index) => {
-    const where = `element ${index + 1} of "inline": ${JSON.stringify(element)}`;
-    const target = resolve(base, element);
-    let isDir: boolean;
-    try {
-      isDir = statSync(target).isDirectory();
-    } catch (error) {
-      const missing = (error as { code?: string }).code === "ENOENT";
-      throw new ConfigError(
+  const { files, named } = readPathElements(configPath, "inline", elements, {
+    elementNames: "naming a file or a directory",
+    walk: walkExtensions(INLINE_EXTENSIONS),
+    prune: (walked) => walked.filter((file) => excludedBy(file, exclude) === undefined),
+    emptyRefusal: (where) =>
+      new ConfigError(
         configPath,
-        missing
-          ? `${where} does not exist — a path relative to this config's directory, naming a file or a directory`
-          : `${where} could not be read — ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    try {
-      const reached = new Set<string>();
-      if (isDir) {
-        walk(target, reached);
-        // A directory element is walked with the config's `exclude` honoured;
-        // a named file is read whatever it is called and never pruned. A walk
-        // that matches nothing after the pruning — parity with `shared`'s
-        // empty-directory refusal — is an error naming the element, never a
-        // silent skip: a page the tool could not read from is a user who
-        // believes tokens were credited when they were not.
-        const kept = [...reached].filter((file) => excludedBy(file, exclude) === undefined);
-        if (kept.length === 0) {
-          throw new ConfigError(
-            configPath,
-            `${where} holds no file to read — a directory element is walked for ${INLINE_EXTENSIONS.join(" ")} (node_modules, dot-directories and the config's "exclude" paths are skipped)`,
-          );
-        }
-        for (const file of kept) {
-          files.add(file);
-          if (!named.has(file)) named.set(file, where);
-        }
-      } else {
-        files.add(target);
-        if (!named.has(target)) named.set(target, where);
-      }
-    } catch (error) {
-      if (error instanceof ConfigError) throw error;
-      throw new ConfigError(
-        configPath,
-        `${where} could not be read — ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
+        `${where} holds no file to read — a directory element is walked for ${INLINE_EXTENSIONS.join(" ")} (node_modules, dot-directories and the config's "exclude" paths are skipped)`,
+      ),
+    readNamedInLoop: false,
+    unreadable: (where, error) => elementUnreadableError(configPath, where, error),
   });
-
-  const sources: InlineSource[] = [];
-  for (const file of [...files].sort(byPath)) {
-    let text: string;
-    try {
-      text = readFileSync(file, "utf8");
-    } catch (error) {
-      throw new ConfigError(
-        configPath,
-        `${named.get(file) as string} could not be read (${relative(base, file).split(sep).join("/")}) — ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
-    sources.push({
-      path: relative(base, file).split(sep).join("/"),
-      names: inlineStyleNames(text),
-    });
-  }
-  sources.sort((a, b) => byPath(a.path, b.path));
-  return sources;
+  return readSourceFiles(configPath, base, files, named, (file, text) => ({
+    path: relative(base, file).split(sep).join("/"),
+    names: inlineStyleNames(text),
+  }));
 }

@@ -25,10 +25,10 @@
  * `shared` option): it splices them in as read-only context.
  */
 
-import { readFileSync, statSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { ConfigError } from "./config.js";
 import { discoverCss, excludePathsOf } from "./discover.js";
+import { byPath, elementBase, elementStatError, readPathElements } from "./elements.js";
 
 /** One co-loaded sheet: where it is, and how the report spells it. */
 export interface SharedFile {
@@ -38,7 +38,24 @@ export interface SharedFile {
   readonly label: string;
 }
 
-const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+/** What a `shared` element is said to name — the `does not exist` tail. */
+const ELEMENT_NAMES = "naming a stylesheet or a directory of them";
+
+/**
+ * A directory element's files: stylesheet discovery's own walk (the config's
+ * `exclude` pruned inside it, per {@link discoverCss}), kept to the `*.css`
+ * files discovery returns — discovery deliberately reads non-`.css` hosts for
+ * their `<style>` blocks, and a co-loaded stylesheet is only ever a `.css`
+ * file, so the rest drop here. Discovered paths are re-`resolve`d (normalize)
+ * as they are recorded.
+ */
+function walkCss(configPath: string, target: string, out: Set<string>): void {
+  for (const f of discoverCss(target, excludePathsOf(configPath)).files.filter((f) =>
+    f.toLowerCase().endsWith(".css"),
+  )) {
+    out.add(resolve(f));
+  }
+}
 
 /**
  * Read the config's `shared` elements. `configPath` is the discovered config
@@ -46,52 +63,28 @@ const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
  * {@link ConfigError} naming the element for a missing or unreadable path or a
  * directory with no `*.css`; the files come back sorted, each once however many
  * elements reach it.
+ *
+ * The element loop is the shared skeleton ({@link readPathElements}); this
+ * key's divergences are: stylesheet discovery as the walk (with the
+ * `*.css`-only filter — {@link walkCss}), the `exclude` pruning inside that
+ * walk, the empty-walk refusal below, the named-file read INSIDE the element
+ * loop (a read failure names the ELEMENT, the same construction a failed
+ * `stat` builds), and the labels-only output below — the sheets' contents are
+ * the loader's.
  */
 export function readShared(configPath: string, elements: readonly string[]): readonly SharedFile[] {
-  const base = resolve(configPath, "..");
-  const files = new Set<string>();
-  const failure = (where: string, error: unknown): ConfigError => {
-    const missing = (error as { code?: string }).code === "ENOENT";
-    return new ConfigError(
-      configPath,
-      missing
-        ? `${where} does not exist — a path relative to this config's directory, naming a stylesheet or a directory of them`
-        : `${where} could not be read — ${error instanceof Error ? error.message : String(error)}`,
-    );
-  };
-  elements.forEach((element, index) => {
-    const where = `element ${index + 1} of "shared": ${JSON.stringify(element)}`;
-    const target = resolve(base, element);
-    let isDir: boolean;
-    try {
-      isDir = statSync(target).isDirectory();
-    } catch (error) {
-      throw failure(where, error);
-    }
-    if (isDir) {
-      let found: string[];
-      try {
-        found = discoverCss(target, excludePathsOf(configPath)).files.filter((f) =>
-          f.toLowerCase().endsWith(".css"),
-        );
-      } catch (error) {
-        throw failure(where, error);
-      }
-      if (found.length === 0) {
-        throw new ConfigError(
-          configPath,
-          `${where} holds no *.css file — a directory element is walked for stylesheets (node_modules, dot-directories and the config's "exclude" paths are skipped)`,
-        );
-      }
-      for (const f of found) files.add(resolve(f));
-    } else {
-      try {
-        readFileSync(target, "utf8");
-      } catch (error) {
-        throw failure(where, error);
-      }
-      files.add(target);
-    }
+  const base = elementBase(configPath);
+  const { files } = readPathElements(configPath, "shared", elements, {
+    elementNames: ELEMENT_NAMES,
+    walk: (target, out) => walkCss(configPath, target, out),
+    prune: (found) => found,
+    emptyRefusal: (where) =>
+      new ConfigError(
+        configPath,
+        `${where} holds no *.css file — a directory element is walked for stylesheets (node_modules, dot-directories and the config's "exclude" paths are skipped)`,
+      ),
+    readNamedInLoop: true,
+    unreadable: (where, error) => elementStatError(configPath, where, error, ELEMENT_NAMES),
   });
   return [...files].sort(byPath).map((file) => ({
     file,
