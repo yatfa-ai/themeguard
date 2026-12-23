@@ -116,6 +116,11 @@ Any CSS that declares custom properties — `:root`, `[data-theme="…"]`, the c
 `.light`, and Tailwind v4's `@theme` alike. No framework required and no browser required. SCSS `$variables` are compiled
 away before themeguard sees anything: point it at the compiled CSS and it works, but the link back to
 the source names is lost.
+A stylesheet **named** on the command line that is preprocessor source (`.scss`, `.sass`, `.less`, `.styl`,
+`.stylus`, any case) is refused with exit `2` rather than audited as CSS — a `//` comment, nesting or
+interpolation changes what the file declares, so reading it as CSS reports on a half-read stylesheet; point
+themeguard at the compiled CSS. The extension is the signal, so a `.scss` that happens to be valid CSS is
+refused too. A `.scss` reached by `@import` from a CSS entry is not refused.
 
 Tailwind v4's two `@theme` forms are different things and are read differently:
 
@@ -1648,7 +1653,7 @@ were there unsuppressed findings.
 |---|---|
 | `0` | The audit ran and reported nothing. |
 | `1` | The audit ran and reported findings. |
-| `2` | The audit did not run — bad usage, or the file could not be read. |
+| `2` | The audit did not run — bad usage, the file could not be read, or the named file is preprocessor source (`.scss` / `.sass` / `.less` / `.styl` / `.stylus`) rather than CSS. |
 
 `1` and `2` are kept apart on purpose: in a pipeline or a pre-commit hook the number is all a caller has
 *to branch on*, and a real finding must never be confusable with a typo in the path — nor with a clean
