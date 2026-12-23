@@ -42,6 +42,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
 import { configInDir, readConfigDocument } from "./config.js";
+import { byPath } from "./elements.js";
 import { parseStylesheet } from "./parse.js";
 import { extractStyleBlocks, isHostFile, PREPROCESSOR_FILE_EXTENSIONS } from "./styleblocks.js";
 
@@ -205,7 +206,6 @@ export function discoverCss(dir: string, exclude: readonly ExcludePath[] = []): 
     }
   };
   walk(dir, undefined, applicable(exclude));
-  const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   // Sorted like `files`: `readdirSync` order is filesystem-dependent, and the
   // CLI names the skipped components, so the order must not be.
   skipped.sort((a, b) => byPath(a.path, b.path));

@@ -372,6 +372,7 @@ import {
   type ExcludePath,
   type SkippedComponent,
 } from "./discover.js";
+import { byPath } from "./elements.js";
 import { preprocessorSource } from "./styleblocks.js";
 import { loadStylesheet, StyleBlockError } from "./load.js";
 import { resolveStylesheet } from "./resolve.js";
@@ -1038,7 +1039,6 @@ function expandDirectories(
   // line is audited, and one an audited entry imports is read via it: neither
   // is listed. Preprocessor kinds lead, then `.pcss`/`.postcss`; each group in
   // path order.
-  const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
   const unreadAll = [...unreadFiles]
     .filter(([abs]) => !explicit.has(abs) && !reached.has(abs))
     .map(([, p]) => p);
