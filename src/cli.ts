@@ -255,6 +255,10 @@
  * to before. It is not printed when the run ends early with exit 2. `--github`
  * stays prose-only on stderr: no annotation without a line.
  *
+ * Stylesheet SOURCE files a directory walk never opens (`.pcss`, `.scss`, …)
+ * get the same treatment: a trailing `{"unreadSources":[{"path":…}]}` line
+ * after `skippedComponents`, uncapped, printed only when non-empty.
+ *
  * The config's `exclude` key has the same shape one record later: when a
  * directory argument pruned files, a FINAL line `{"excluded":[{"path":…,
  * "by":…}]}` (path order, uncapped; `by` is the `exclude` element as spelled)
@@ -368,6 +372,7 @@ import {
   type ExcludePath,
   type SkippedComponent,
 } from "./discover.js";
+import { preprocessorSource } from "./styleblocks.js";
 import { loadStylesheet, StyleBlockError } from "./load.js";
 import { resolveStylesheet } from "./resolve.js";
 import type { TokenKind } from "./resolve.js";
@@ -863,7 +868,7 @@ export function runCli(args: readonly string[], io: CliIo): number {
 
   const expansion = expandDirectories(paths, io);
   if (expansion === null) return EXIT_ERROR;
-  const { targets, skipped: skippedComponents, excluded } = expansion;
+  const { targets, skipped: skippedComponents, unread: unreadSources, excluded } = expansion;
 
   const collected: CollectedReport[] = [];
   const collect = suppressEntries ? (item: CollectedReport) => collected.push(item) : undefined;
@@ -885,6 +890,12 @@ export function runCli(args: readonly string[], io: CliIo): number {
   // run that skipped nothing is byte-identical to before.
   if (json && skippedComponents.length > 0) {
     io.out(JSON.stringify({ skippedComponents: skippedComponents.map(({ path, kinds }) => ({ path, kinds })) }));
+  }
+
+  // Stylesheet sources the walk never opened: ONE trailing record after
+  // `skippedComponents`, uncapped, only when non-empty.
+  if (json && unreadSources.length > 0) {
+    io.out(JSON.stringify({ unreadSources: unreadSources.map((path) => ({ path })) }));
   }
 
   // The config's `exclude`, likewise: the files discovery pruned, ONE trailing
@@ -931,13 +942,14 @@ const SKIPPED_LIST_CAP = 20;
 function expandDirectories(
   paths: readonly string[],
   io: CliIo,
-): { targets: string[]; skipped: SkippedComponent[]; excluded: ExcludedFile[] } | null {
-  if (!paths.some(isDirectory)) return { targets: [...paths], skipped: [], excluded: [] };
+): { targets: string[]; skipped: SkippedComponent[]; unread: string[]; excluded: ExcludedFile[] } | null {
+  if (!paths.some(isDirectory)) return { targets: [...paths], skipped: [], unread: [], excluded: [] };
 
   const explicit = new Set(paths.filter((p) => !isDirectory(p)).map((p) => resolve(p)));
   const discovered: string[] = [];
   const perPath = new Map<number, string[]>();
   const skippedComponents = new Map<string, SkippedComponent>();
+  const unreadFiles = new Map<string, string>();
   // The config's `exclude`: every element any directory argument's config named
   // (label -> the files it pruned), and the pruned files themselves, once each.
   const excludeCounts = new Map<string, ExcludeCount>();
@@ -960,6 +972,10 @@ function expandDirectories(
         const abs = resolve(f.path);
         excludeCounts.get(excludeKey(f.config, f.by))?.files.add(abs);
         if (!excludedFiles.has(abs)) excludedFiles.set(abs, f);
+      }
+      for (const u of found.unread) {
+        const abs = resolve(u);
+        if (!unreadFiles.has(abs)) unreadFiles.set(abs, u);
       }
       for (const s of found.skipped) {
         const abs = resolve(s.path);
@@ -1014,9 +1030,33 @@ function expandDirectories(
     if (skipped.length > SKIPPED_LIST_CAP) io.err(`  and ${skipped.length - SKIPPED_LIST_CAP} more`);
   }
 
+  // The import closure of the audited entries: a stylesheet source one of them
+  // `@import`s is read through that importer, so it is not "not read".
+  const { entries, folded, reached } = foldPartials(discovered);
+
+  // Stylesheet sources discovery does not open. A file named on the command
+  // line is audited, and one an audited entry imports is read via it: neither
+  // is listed. Preprocessor kinds lead, then `.pcss`/`.postcss`; each group in
+  // path order.
+  const byPath = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+  const unreadAll = [...unreadFiles]
+    .filter(([abs]) => !explicit.has(abs) && !reached.has(abs))
+    .map(([, p]) => p);
+  const unread = [
+    ...unreadAll.filter((p) => preprocessorSource(p) !== undefined).sort(byPath),
+    ...unreadAll.filter((p) => preprocessorSource(p) === undefined).sort(byPath),
+  ];
+  if (unread.length > 0) {
+    io.err(
+      `themeguard: ${unread.length} stylesheet source ${unread.length === 1 ? "file" : "files"} not read ` +
+        "(directory discovery reads *.css and .vue/.svelte/.astro only; name a file to audit it)",
+    );
+    for (const p of unread.slice(0, SKIPPED_LIST_CAP)) io.err(`  ${p}`);
+    if (unread.length > SKIPPED_LIST_CAP) io.err(`  and ${unread.length - SKIPPED_LIST_CAP} more`);
+  }
+
   reportExcluded(io, excludeCounts, excludedFiles, explicit);
 
-  const { entries, folded } = foldPartials(discovered);
   if (folded > 0) {
     io.err(
       `themeguard: ${folded} ${folded === 1 ? "file" : "files"} folded into importers ` +
@@ -1044,7 +1084,7 @@ function expandDirectories(
   const excluded = [...excludedFiles]
     .filter(([abs]) => !explicit.has(abs))
     .map(([, f]) => f);
-  return { targets, skipped, excluded };
+  return { targets, skipped, unread, excluded };
 }
 
 /**
