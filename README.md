@@ -581,7 +581,12 @@ npx themeguard --json web/ admin/panel.css
 - Discovery is **recursive** and the files are audited in **sorted** order (a plain string sort of the
   paths, independent of locale); positionals keep their argument order. `.pcss` and `.scss` are not
   discovered, and neither are `.html` / `.htm` — in a directory they are mostly build output and pages, so
-  they stay named-only (name one and its `<style>` blocks are audited).
+  they stay named-only (name one and its `<style>` blocks are audited). The run does not say nothing about
+  them, though: one stderr note counts the stylesheet source files it did not read (`.pcss`, `.postcss`,
+  `.scss`, `.sass`, `.less`, `.styl`, `.stylus`; preprocessor kinds first, path order, capped at 20 with
+  `and N more`) and lists each; a file you name, one an audited entry `@import`s, or one under an `exclude`
+  is not listed. With `--json` a final `{"unreadSources":[{"path":…}]}` line follows `skippedComponents`
+  (uncapped, only when non-empty). It never moves the exit code, and `--github` adds no annotation for it.
 - A discovered **component without a CSS `<style>` block** (none at all, or only `lang="scss"`-style
   preprocessor blocks) is **skipped, not an error** — it never moves the exit code. One note on stderr
   counts the skipped components and names the non-CSS block kinds, then lists each skipped component on

@@ -40,13 +40,24 @@
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, extname, join, resolve, sep } from "node:path";
 import { configInDir, readConfigDocument } from "./config.js";
 import { parseStylesheet } from "./parse.js";
-import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
+import { extractStyleBlocks, isHostFile, PREPROCESSOR_FILE_EXTENSIONS } from "./styleblocks.js";
 
 /** Component extensions a directory argument discovers (the first three host extensions). */
 const COMPONENT_EXTENSIONS: readonly string[] = [".vue", ".svelte", ".astro"];
+
+/**
+ * Stylesheet SOURCE extensions a directory run never opens: the preprocessor
+ * extensions (derived from `PREPROCESSOR_FILE_EXTENSIONS`, never retyped here)
+ * plus the PostCSS spellings. They are listed in `Discovery.unread`, not audited.
+ */
+const UNREAD_SOURCE_EXTENSIONS: readonly string[] = [...PREPROCESSOR_FILE_EXTENSIONS, ".pcss", ".postcss"];
+
+function isUnreadSource(name: string): boolean {
+  return UNREAD_SOURCE_EXTENSIONS.includes(extname(name).toLowerCase());
+}
 
 function isComponent(name: string): boolean {
   const lower = name.toLowerCase();
@@ -88,6 +99,12 @@ export interface Discovery {
    * config's own order). Lets the caller name an element that pruned nothing.
    */
   readonly excludes: ExcludePath[];
+  /**
+   * Stylesheet source files the walk saw but does not read (`.pcss`, `.scss`,
+   * `.sass`, `.less`, `.styl`, ...), sorted by path. Walked with the same
+   * pruning as everything else: nothing under an excluded path is listed.
+   */
+  readonly unread: string[];
 }
 
 /**
@@ -124,6 +141,7 @@ export function discoverCss(dir: string, exclude: readonly ExcludePath[] = []): 
   const found: string[] = [];
   const skipped: SkippedComponent[] = [];
   const excluded: ExcludedFile[] = [];
+  const unread: string[] = [];
   const root = resolve(dir);
   // An exclude that contains the directory argument is not applied, wherever
   // the config naming it sits.
@@ -179,6 +197,10 @@ export function discoverCss(dir: string, exclude: readonly ExcludePath[] = []): 
           }
         }
         place();
+      } else if (isUnreadSource(entry.name)) {
+        if (!(entry.isFile() || (entry.isSymbolicLink() && isRegularFile(path)))) continue;
+        // Under an excluded path it was never going to be read: not listed.
+        if ((by ?? excludedBy(path, prune)) === undefined) unread.push(path);
       }
     }
   };
@@ -189,7 +211,7 @@ export function discoverCss(dir: string, exclude: readonly ExcludePath[] = []): 
   skipped.sort((a, b) => byPath(a.path, b.path));
   excluded.sort((a, b) => byPath(a.path, b.path));
   nested.sort((a, b) => byPath(a.config, b.config));
-  return { files: found.sort(byPath), skipped, excluded, excludes: [...exclude, ...nested] };
+  return { files: found.sort(byPath), skipped, excluded, excludes: [...exclude, ...nested], unread: unread.sort(byPath) };
 }
 
 function isRegularFile(path: string): boolean {
@@ -221,11 +243,20 @@ function relativeImports(file: string): string[] {
  * The subset of `candidates` that is NOT imported by another candidate, in the
  * candidates' own order, and how many were folded away. Reachability follows
  * the import edges through any file (a partial may be reached via an
- * undiscovered intermediary), reading each file at most once.
+ * undiscovered intermediary), reading each file at most once. `reached` is the
+ * union of every returned entry's import closure (absolute paths): the files
+ * the audit reads through an importer, whether or not discovery found them.
+ * `extraRoots` are further audited entries (files named on the command line)
+ * that are never folded or returned, but whose import closure also counts
+ * toward `reached`.
  */
-export function foldPartials(candidates: readonly string[]): {
+export function foldPartials(
+  candidates: readonly string[],
+  extraRoots: readonly string[] = [],
+): {
   readonly entries: string[];
   readonly folded: number;
+  readonly reached: ReadonlySet<string>;
 } {
   const edges = new Map<string, string[]>();
   const edgesOf = (file: string): string[] => {
@@ -251,6 +282,8 @@ export function foldPartials(candidates: readonly string[]): {
   const absolute = candidates.map((c) => resolve(c));
   const reaches = absolute.map(reach);
   const entries: string[] = [];
+  const reached = new Set<string>();
+  for (const root of extraRoots) for (const r of reach(resolve(root))) reached.add(r);
   let folded = 0;
   candidates.forEach((candidate, i) => {
     const me = absolute[i] as string;
@@ -262,7 +295,10 @@ export function foldPartials(candidates: readonly string[]): {
         !(reaches[i] as Set<string>).has(other),
     );
     if (isPartial) folded += 1;
-    else entries.push(candidate);
+    else {
+      entries.push(candidate);
+      for (const r of reaches[i] as Set<string>) reached.add(r);
+    }
   });
-  return { entries, folded };
+  return { entries, folded, reached };
 }
