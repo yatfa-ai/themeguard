@@ -23,7 +23,42 @@ import { mediaCondition } from "./parse.js";
 export const HOST_EXTENSIONS: readonly string[] = [".vue", ".svelte", ".astro", ".html", ".htm"];
 
 /** The `lang` values that name a preprocessor, not CSS. */
-const NON_CSS_LANGS = new Set(["scss", "sass", "less", "stylus", "styl"]);
+export const NON_CSS_LANGS: ReadonlySet<string> = new Set(["scss", "sass", "less", "stylus", "styl"]);
+
+/**
+ * The ONE lang → file-extension map: the extensions a preprocessor's source
+ * files carry, and the name the diagnostics call it. The file-extension set a
+ * named entry is refused on is derived from {@link NON_CSS_LANGS} through this
+ * map, so the `<style lang>` arm and the whole-file arm name the same languages.
+ */
+export const NON_CSS_LANG_FILES: Readonly<Record<string, { readonly name: string; readonly extensions: readonly string[] }>> = {
+  scss: { name: "SCSS", extensions: [".scss"] },
+  sass: { name: "Sass", extensions: [".sass"] },
+  less: { name: "Less", extensions: [".less"] },
+  stylus: { name: "Stylus", extensions: [".styl", ".stylus"] },
+  styl: { name: "Stylus", extensions: [".styl", ".stylus"] },
+};
+
+/** Preprocessor source extension (lowercase) → the language name it is reported as. */
+const PREPROCESSOR_EXTENSIONS: ReadonlyMap<string, string> = new Map(
+  [...NON_CSS_LANGS].flatMap((lang) => {
+    const entry = NON_CSS_LANG_FILES[lang];
+    return entry === undefined ? [] : entry.extensions.map((ext) => [ext, entry.name] as const);
+  }),
+);
+
+/** The file extensions a named entry is refused on as preprocessor source. */
+export const PREPROCESSOR_FILE_EXTENSIONS: readonly string[] = [...PREPROCESSOR_EXTENSIONS.keys()];
+
+/**
+ * The preprocessor `path` is the source of, by extension (case-insensitive):
+ * `{ extension: ".scss", name: "SCSS" }`, or `undefined` for anything else.
+ */
+export function preprocessorSource(path: string): { readonly extension: string; readonly name: string } | undefined {
+  const extension = extname(path).toLowerCase();
+  const name = PREPROCESSOR_EXTENSIONS.get(extension);
+  return name === undefined ? undefined : { extension, name };
+}
 
 export interface StyleBlocks {
   /** Same length as the input; CSS block bodies kept, everything else blanked. */

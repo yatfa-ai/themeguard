@@ -149,7 +149,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { CONFIG_FILENAME, ConfigError, LoaderRefusalError } from "./config.js";
-import { extractStyleBlocks, isHostFile } from "./styleblocks.js";
+import { extractStyleBlocks, isHostFile, preprocessorSource } from "./styleblocks.js";
 import { byPath } from "./elements.js";
 import { inlineStyleNames } from "./inline.js";
 import { DirectiveError, scanIgnoreDirectives, type IgnoreDirective } from "./directives.js";
@@ -233,7 +233,8 @@ export interface LoadOptions {
 /**
  * Thrown when a named `.vue` / `.svelte` / `.astro` / `.html` / `.htm` file has
  * no CSS `<style>` block to audit — none at all, or only preprocessor blocks
- * (`lang="scss"`). The caller's exit 2 ("cannot audit"), never a green.
+ * (`lang="scss"`) — and when the named entry is itself preprocessor source
+ * (`.scss` / `.sass` / `.less` / `.styl` / `.stylus`). The caller's exit 2 ("cannot audit"), never a green.
  */
 export class StyleBlockError extends Error {
   constructor(message: string) {
@@ -447,6 +448,19 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
   let sharedOrigins: Set<string> | null = null;
 
   const load = (filePath: string, ambient: PaletteCondition | null = null): Stylesheet => {
+    // A NAMED entry that is preprocessor source is not CSS: parsing it as CSS
+    // reads a `//` comment as part of the next rule and drops declarations, so
+    // the audit would report on a half-read file. Refused like a preprocessor-only
+    // component — never a green. Only the entry: a `.scss` reached by `@import`
+    // from a CSS entry is context and loads as before.
+    if (filePath === entryAbsolute) {
+      const source = preprocessorSource(filePath);
+      if (source !== undefined) {
+        throw new StyleBlockError(
+          `${entryPath} is ${source.name} source (${source.extension}), not CSS — themeguard does not evaluate preprocessors (comments, nesting, variables and interpolation change what the stylesheet declares); point it at the compiled CSS`,
+        );
+      }
+    }
     let text = readFileSync(filePath, "utf8");
     // A host ENTRY's own inline surfaces — its `style="--x: …"` attributes and
     // its `setProperty` calls — sit outside the `<style>` bodies the extraction
