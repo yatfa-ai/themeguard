@@ -75,6 +75,36 @@ describe("undiscovered stylesheet source disclosure", () => {
     expect(r.stderr).not.toContain(join(dir, "tokens.scss"));
   });
 
+  it("drops a file imported by a NAMED entry inside the directory, keeps the others", () => {
+    const dir = tree({
+      "ok.css": CLEAN,
+      "named.css": '@import "./tokens.scss";\n' + CLEAN,
+      "tokens.scss": ":root { --b: #eee; }\n",
+      "other.scss": "$a: 1;\n",
+    });
+    const r = run(dir, join(dir, "named.css"));
+    expect(r.stderr).toContain(NOTE(1));
+    expect(r.stderr).toContain(join(dir, "other.scss"));
+    expect(r.stderr).not.toContain(join(dir, "tokens.scss"));
+    const json = run("--json", dir, join(dir, "named.css"));
+    const record = json.out.map((l) => JSON.parse(l)).find((o) => "unreadSources" in o);
+    expect(record.unreadSources).toEqual([{ path: join(dir, "other.scss") }]);
+  });
+
+  it("drops a file imported by a NAMED entry outside the directory", () => {
+    const dir = tree({
+      "ok.css": CLEAN,
+      "tokens.scss": ":root { --b: #eee; }\n",
+      "other.scss": "$a: 1;\n",
+    });
+    const outside = join(dirname(dir), "named.css");
+    writeFileSync(outside, '@import "./src/tokens.scss";\n' + CLEAN);
+    const r = run(dir, outside);
+    expect(r.stderr).toContain(NOTE(1));
+    expect(r.stderr).toContain(join(dir, "other.scss"));
+    expect(r.stderr).not.toContain(join(dir, "tokens.scss"));
+  });
+
   it("audits a named .pcss and does not list it", () => {
     const dir = tree({ "ok.css": CLEAN, "tokens.pcss": PCSS });
     const r = run(dir, join(dir, "tokens.pcss"));

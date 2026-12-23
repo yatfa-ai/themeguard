@@ -1032,7 +1032,7 @@ function expandDirectories(
 
   // The import closure of the audited entries: a stylesheet source one of them
   // `@import`s is read through that importer, so it is not "not read".
-  const { entries, folded, reached } = foldPartials(discovered);
+  const { entries, folded, reached } = foldPartials(discovered, [...explicit]);
 
   // Stylesheet sources discovery does not open. A file named on the command
   // line is audited, and one an audited entry imports is read via it: neither

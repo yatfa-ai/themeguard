@@ -246,8 +246,14 @@ function relativeImports(file: string): string[] {
  * undiscovered intermediary), reading each file at most once. `reached` is the
  * union of every returned entry's import closure (absolute paths): the files
  * the audit reads through an importer, whether or not discovery found them.
+ * `extraRoots` are further audited entries (files named on the command line)
+ * that are never folded or returned, but whose import closure also counts
+ * toward `reached`.
  */
-export function foldPartials(candidates: readonly string[]): {
+export function foldPartials(
+  candidates: readonly string[],
+  extraRoots: readonly string[] = [],
+): {
   readonly entries: string[];
   readonly folded: number;
   readonly reached: ReadonlySet<string>;
@@ -277,6 +283,7 @@ export function foldPartials(candidates: readonly string[]): {
   const reaches = absolute.map(reach);
   const entries: string[] = [];
   const reached = new Set<string>();
+  for (const root of extraRoots) for (const r of reach(resolve(root))) reached.add(r);
   let folded = 0;
   candidates.forEach((candidate, i) => {
     const me = absolute[i] as string;
