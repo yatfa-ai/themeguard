@@ -429,6 +429,14 @@ export function registeredInitialValues(
   return out;
 }
 
+/** A place the parser lost the thread of a sheet's structure. */
+export interface UnparsedRegion {
+  /** 1-based line where the structure broke. */
+  readonly line: number;
+  /** What broke, in words ("an unterminated string", …). */
+  readonly reason: string;
+}
+
 export interface Stylesheet {
   readonly scopes: readonly Scope[];
   /** Every `var()` use in the stylesheet, in source order. */
@@ -460,6 +468,17 @@ export interface Stylesheet {
    * system to consult), and empty when every relative edge followed.
    */
   readonly unresolvedImports?: readonly UnresolvedImport[];
+  /**
+   * Where the parser LOST THE THREAD of the sheet's structure — a string that
+   * never closes, a `{` block that never closes, a `}` that closes nothing —
+   * so the text from there on may have been read as part of the broken
+   * construct and its scopes and declarations never registered. A rule that
+   * reads "no scope declares this name" over such a sheet is measured over a
+   * partial parse, and this is the field that says so. Absent when the whole
+   * sheet parsed with its structure intact; a loader surfaces each entry as a
+   * diagnostic. Never a finding, and no rule reads it.
+   */
+  readonly unparsed?: readonly UnparsedRegion[];
   /**
    * The `themeguard-ignore` directives scanned from this closure's text, when
    * the sheet was loaded by {@link loadStylesheet} — every member's in-source
@@ -678,6 +697,11 @@ function* outsideStrings(s: string): Generator<number, void, undefined> {
     if (inString) {
       if (ch === "\\") i += 1;
       else if (ch === inString) inString = null;
+    } else if (ch === "\\") {
+      // An escape OUTSIDE a string (`.sm\:w-\[\'x\'\]`, a Tailwind class
+      // selector) consumes the next character as a literal: an escaped quote
+      // opens no string, an escaped bracket or paren opens no group.
+      i += 1;
     } else if (ch === '"' || ch === "'") inString = ch;
     else yield i;
   }
@@ -2068,6 +2092,16 @@ function blankNestedBlocks(body: string): string {
       out += depth === 0 ? ";" : " ";
       continue;
     }
+    // An escape outside a string takes the next character as a literal (an
+    // escaped quote in a class selector opens no string, an escaped brace is
+    // no structure) — the reading every other string-tracking loop shares.
+    if (ch === "\\") {
+      const next = body[i + 1];
+      out += depth > 0 ? " " : ch;
+      if (next !== undefined) out += depth > 0 && next !== "\n" ? " " : next;
+      i += 1;
+      continue;
+    }
     // Unconditionally, at EVERY depth — as every other string-tracking loop in
     // this file does. Gating this on `depth === 0` would make the scan
     // string-blind inside the very region it exists to blank, where the depth
@@ -2516,6 +2550,9 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
   // line, not a guess about style.
   const imports: StylesheetImport[] = [];
   let sawQualifiedRule = false;
+  // Places where the scan lost the thread of the sheet's structure (see
+  // {@link Stylesheet.unparsed}).
+  const unparsed: UnparsedRegion[] = [];
 
   const walk = (
     from: number,
@@ -2528,7 +2565,12 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
     let i = from;
     let preludeStart = from;
     let depth = 0;
+    // Open `(` groups at brace depth 0: a `;` inside one (the CSS `if()`
+    // function separates its branches with `;`, `if(style(--a: 1): x; else: y)`)
+    // is the function's own punctuation and ends no statement.
+    let parenDepth = 0;
     let inString: string | null = null;
+    let stringStart = -1;
     let blockStart = -1;
     while (i < to) {
       const ch = css[i];
@@ -2538,19 +2580,55 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
         i += 1;
         continue;
       }
+      // An escape outside a string takes the next character as a literal — an
+      // escaped quote in a class selector (`.before\:content-\[\'\'\]`, how
+      // Tailwind writes one) opens no string, an escaped brace is no structure.
+      if (ch === "\\") {
+        i += 2;
+        continue;
+      }
       if (ch === '"' || ch === "'") {
         inString = ch;
+        stringStart = i;
+        i += 1;
+        continue;
+      }
+      if (ch === "(") {
+        if (depth === 0) parenDepth += 1;
+        i += 1;
+        continue;
+      }
+      if (ch === ")") {
+        if (depth === 0) parenDepth = Math.max(0, parenDepth - 1);
         i += 1;
         continue;
       }
       if (ch === "{") {
-        if (depth === 0) blockStart = i;
+        if (depth === 0) {
+          blockStart = i;
+          // A block opens: any `(` still open in its prelude was unbalanced
+          // text, and must not leak into the statements that follow.
+          parenDepth = 0;
+        }
         depth += 1;
         i += 1;
         continue;
       }
       if (ch === "}") {
+        if (depth === 0) {
+          // A `}` that closes nothing in THIS walk. Counting it anyway drove
+          // `depth` negative, after which no later `{` ever read as a
+          // top-level block opening: every scope after it silently vanished
+          // while the text kept being scanned. It is skipped, and the text
+          // before it is not allowed to become the next block's prelude.
+          unparsed.push({ line: lines[i] ?? 1, reason: "a `}` closing no open block" });
+          preludeStart = i + 1;
+          parenDepth = 0;
+          i += 1;
+          continue;
+        }
         depth -= 1;
+        if (depth === 0) parenDepth = 0;
         if (depth === 0 && blockStart !== -1) {
           const rawSelector = css.slice(preludeStart, blockStart).trim().replace(/\s+/g, " ");
           // Inside a parent rule this prelude is a NESTED selector: `&` carries
@@ -2719,7 +2797,7 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
         i += 1;
         continue;
       }
-      if (depth === 0 && ch === ";") {
+      if (depth === 0 && parenDepth === 0 && ch === ";") {
         // A statement at-rule. `@import` is the one whose prelude carries DATA
         // — the URL this file is composed from — so it is collected rather
         // than discarded, but only where CSS makes it live (see the
@@ -2752,6 +2830,14 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
       }
       i += 1;
     }
+    // The region ended mid-construct: whatever followed the unterminated
+    // string or the unclosed block was read as part of it, so the sheet's
+    // remainder was not parsed — said, never silently dropped.
+    if (inString !== null) {
+      unparsed.push({ line: lines[stringStart] ?? 1, reason: "an unterminated string" });
+    } else if (depth > 0 && blockStart !== -1) {
+      unparsed.push({ line: lines[blockStart] ?? 1, reason: "a `{` block never closed" });
+    }
   };
 
   walk(0, css.length, null, options?.ambientCondition ?? null, true);
@@ -2778,7 +2864,21 @@ export function parseStylesheet(source: string, options?: ParseOptions): Stylesh
     imports,
     ...(registrations.length > 0 ? { registrations } : {}),
     ...(themeNames.length > 0 ? { themes: themeNames } : {}),
+    ...(unparsed.length > 0 ? { unparsed: dedupeUnparsed(unparsed) } : {}),
   };
+}
+
+/** One spot per line and reason, in source order. */
+function dedupeUnparsed(regions: readonly UnparsedRegion[]): UnparsedRegion[] {
+  const seen = new Set<string>();
+  const out: UnparsedRegion[] = [];
+  for (const r of [...regions].sort((a, b) => a.line - b.line)) {
+    const key = `${r.line}:${r.reason}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(r);
+  }
+  return out;
 }
 
 const PROPERTY_PRELUDE = /^@property\s+(--[\w-]+)$/i;

@@ -48,6 +48,13 @@ export function commentSpans(css: string): CommentSpan[] {
       i += 1;
       continue;
     }
+    // An escape outside a string consumes the next character as a literal: an
+    // escaped quote (`.before\:content-\[\'\'\]`, how a Tailwind class selector
+    // is written) opens no string, and an escaped `/` opens no comment.
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
     if (ch === '"' || ch === "'") {
       inString = ch;
       i += 1;

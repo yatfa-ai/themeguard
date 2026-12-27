@@ -224,8 +224,10 @@ export interface LoadOptions {
    */
   readonly inline?: readonly { readonly path: string; readonly names: readonly string[] }[];
   /**
-   * Receives a one-line notice for a recoverable oddity in the input — today,
-   * a `<style>` block of a host file skipped because it is not CSS. Absent: dropped.
+   * Receives a one-line notice for a recoverable oddity in the input — a
+   * `<style>` block of a host file skipped because it is not CSS, or a
+   * stylesheet whose structure the parser lost the thread of (an unterminated
+   * string, a `{` block that never closes, a stray `}`). Absent: dropped.
    */
   readonly warn?: (message: string) => void;
 }
@@ -494,6 +496,15 @@ export function loadStylesheet(entryPath: string, options?: LoadOptions): Styles
       themeAttributes: configuredAttributes,
       ...(ambient !== null ? { ambientCondition: ambient } : {}),
     });
+    // A sheet whose structure the parser lost the thread of is audited over a
+    // partial parse: its findings about names declared past the break are
+    // measured over text that never registered. Said on the diagnostic
+    // channel, never as a finding — nothing about the verdict moves.
+    for (const region of sheet.unparsed ?? []) {
+      options?.warn?.(
+        `${filePath === entryAbsolute ? entryPath : relative(entryDir, filePath)}:${region.line}: ${region.reason} — the stylesheet's structure was not parsed past this point, so declarations after it may be missing from this audit and its findings about them are unreliable`,
+      );
+    }
     // Imported content FIRST, the file's own second. Every collected `@import`
     // precedes the first qualified rule (the parser collects nothing later),
     // so browser order — imported rules, then the author's — is exactly this
