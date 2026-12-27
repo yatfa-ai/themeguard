@@ -166,6 +166,7 @@ export {
   type InlineContext,
   type StylesheetImport,
   type UnresolvedImport,
+  type UnparsedRegion,
 } from "./parse.js";
 
 export { loadStylesheet, StyleBlockError, type LoadOptions } from "./load.js";
